@@ -13,8 +13,14 @@ from .dependency_analysis import build
 from .evidence_verification import verify_candidates
 from .incident_detection import identify
 from .investigation import Context, InvestigationManager
-from .llm import configured_provider, explain
-from .models import Health, Incident, Job, Scenario, Snapshot, Stage, TestbedStatus, ToolStep, now
+from .llm import (
+    GeminiProvider, OpenAIProvider, ProviderError, configured_provider_state,
+    explain, redact_secrets,
+)
+from .models import (
+    Health, Incident, Job, ProviderTestResult, Scenario, Snapshot, Stage,
+    TestbedStatus, ToolStep, now,
+)
 from .preprocessing import prepare
 from .rca import rank
 from .storage import Storage
@@ -31,7 +37,7 @@ class Pipeline:
         self.storage = Storage(directory)
         self.testbed = Supervisor(self.storage, base_port)
         self.detector = Detector()
-        self.provider = configured_provider()
+        self.provider, self.provider_status = configured_provider_state()
         self.manager = InvestigationManager()
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="investigation")
         self.lock = Lock()
@@ -235,11 +241,15 @@ class Pipeline:
             update(Stage.VERIFICATION, "completed" if checks else "unavailable",
                    f"{checked} of {len(checks)} observations verified.")
             update(Stage.REPORT, "running")
-            incident.report = explain(incident, self.provider)
+            incident.report = explain(incident, self.provider, status=self.provider_status)
             incident.status = "findings ready"
             incident.investigated_at = now()
             incident.investigation_ms = (perf_counter() - started) * 1000
-            update(Stage.REPORT, "completed", f"Reasoning mode {incident.report.mode}.")
+            report_detail = (
+                f"Reasoning mode offline (fallback from {incident.report.fallback_from})."
+                if incident.report.fallback_from else f"Reasoning mode {incident.report.mode}."
+            )
+            update(Stage.REPORT, "completed", report_detail)
         except Exception:
             incident.status = "investigation failed"
             incident.missing.append("Investigation interrupted. See the backend log.")
@@ -249,3 +259,52 @@ class Pipeline:
             else:
                 self.storage.save_incident(incident)
             raise
+
+    def test_provider(self) -> ProviderTestResult:
+        with self.lock:
+            status = self.provider_status.model_copy(deep=True)
+            provider = self.provider
+        if status.provider == "offline" or provider is None:
+            return ProviderTestResult(ok=False, provider_status=status)
+        key = getattr(provider, "key", "")
+        try:
+            if isinstance(provider, GeminiProvider):
+                models, latency_ms, usage = provider.test_connection()
+                flash_first = sorted(models, key=lambda name: ("flash" not in name.lower(), name))
+                with self.lock:
+                    self.provider_status.state = "connected"
+                    self.provider_status.model = provider.model
+                    self.provider_status.detail = f"Gemini connected ({provider.model})."
+                    self.provider_status.last_checked_at = now()
+                    self.provider_status.last_latency_ms = latency_ms
+                    self.provider_status.last_usage = usage
+                    self.provider_status.available_models = flash_first[:25]
+                    updated = self.provider_status.model_copy(deep=True)
+                return ProviderTestResult(
+                    ok=True, provider_status=updated, available_models=flash_first[:25],
+                    latency_ms=latency_ms, usage=usage,
+                )
+            if isinstance(provider, OpenAIProvider):
+                started = perf_counter()
+                picked = provider.select("Verify connectivity", {"ok": "Confirm OpenAI structured output connectivity."})
+                latency_ms = round((perf_counter() - started) * 1000, 1)
+                if picked != ["ok"]:
+                    raise ProviderError("invalid_output", "OpenAI connectivity check returned unexpected output.")
+                with self.lock:
+                    self.provider_status.state = "connected"
+                    self.provider_status.detail = f"OpenAI connected ({provider.model})."
+                    self.provider_status.last_checked_at = now()
+                    self.provider_status.last_latency_ms = latency_ms
+                    updated = self.provider_status.model_copy(deep=True)
+                return ProviderTestResult(ok=True, provider_status=updated, latency_ms=latency_ms)
+        except ProviderError as exc:
+            detail = redact_secrets(exc.detail, key)
+        except Exception as exc:
+            detail = redact_secrets(f"Provider test failed ({type(exc).__name__}).", key)
+        with self.lock:
+            self.provider_status.state = "unavailable"
+            self.provider_status.detail = detail
+            self.provider_status.last_checked_at = now()
+            self.provider_status.last_latency_ms = None
+            updated = self.provider_status.model_copy(deep=True)
+        return ProviderTestResult(ok=False, provider_status=updated)

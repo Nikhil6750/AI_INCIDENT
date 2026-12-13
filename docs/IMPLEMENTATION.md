@@ -37,11 +37,14 @@ An Isolation Forest outlier strengthens an incident when a threshold, health, tr
 
 The leading explanation requires a minimum score of six, verified direct evidence and successful verification of all its structured claims. Ranking points express heuristic support. Impact counts correlated traces and affected upstream nodes in the observed batch. Candidates can remain visible as uncertain alternatives.
 
-## Optional reasoning provider
+## Optional reasoning providers
 
-The default report and chatbot use a deterministic generator. To authorize OpenAI requests, set `AIC_REASONING=openai`, `AIC_OPENAI_MODEL` to an approved model and `OPENAI_API_KEY` in the backend process environment. The extension inherits the environment from the VS Code process if it starts the backend. An existing backend needs a restart to change providers.
+The default report and chatbot use a deterministic offline generator. The backend loads an ignored `.env` file at startup without overriding non-empty process environment variables.
 
-The adapter receives bounded categories, sanitized measurements and the operator's chat question when applicable. It can select and order vetted statements or answer topics. The backend accepts only known option IDs and produces the displayed wording from verified observations. Invalid output, SDK-independent HTTP failure and timeout use the offline fallback. No live provider request is required for the demonstration. [OpenAI Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
+- **Google Gemini:** Set `AIC_REASONING=gemini`, `AIC_GEMINI_MODEL` (for example `gemini-3.5-flash-lite`), and `GEMINI_API_KEY` in `.env` or via VS Code `SecretStorage` (**Configure Gemini API Key**). `GeminiProvider` uses the Gemini v1beta REST API (`x-goog-api-key` header, `responseMimeType: "application/json"`, `responseSchema`), treats application logs and operator chat questions as untrusted data, rejects unknown option IDs or unverified services, and falls back to offline reasoning on timeout, invalid key, quota exhaustion, or invalid output. See [Gemini integration](GEMINI_INTEGRATION.md).
+- **OpenAI:** Set `AIC_REASONING=openai`, `AIC_OPENAI_MODEL` to an approved model, and `OPENAI_API_KEY` in the process environment. [OpenAI Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
+
+The adapters receive bounded categories, sanitized measurements, and vetted answer topics. They select and order vetted option IDs while the backend produces displayed wording strictly from verified observations. Invalid output, HTTP errors, and timeouts automatically fall back to the offline engine and mark the response with `fallback_from` rather than presenting fallback output as LLM-generated. `POST /provider/test` performs a genuine connectivity and structured-output check.
 
 ## Installed extension
 

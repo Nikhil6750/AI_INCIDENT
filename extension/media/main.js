@@ -25,11 +25,13 @@
     let selected;
     let busy = false;
     let chatPending = false;
+    let providerPending = false;
     let online = false;
     let connectedOnce = false;
     let connectionError = false;
     let lastJob = '';
     let lastRendered = '';
+    let lastProviderKey = '';
 
     function refs(ids) {
         const result = node('div');
@@ -254,6 +256,20 @@
         container.append(summary);
     }
 
+    function reportModeLabel(result) {
+        if (result.mode === 'gemini') return result.model ? `Gemini reasoning · ${result.model}` : 'Gemini reasoning';
+        if (result.mode === 'openai') return result.model ? `OpenAI-organized observations · ${result.model}` : 'OpenAI-organized observations';
+        if (result.fallback_from) return `Offline fallback (${result.fallback_from} unavailable)`;
+        return 'Offline reasoning';
+    }
+
+    function answerModeLabel(value) {
+        if (value.mode === 'gemini') return value.model ? `Gemini answer · ${value.model}` : 'Gemini answer';
+        if (value.mode === 'openai') return 'OpenAI-selected answer';
+        if (value.fallback_from) return `Offline fallback answer (${value.fallback_from} unavailable)`;
+        return 'Offline answer';
+    }
+
     function report(incident) {
         const container = byId('root-cause');
         if (!container) return;
@@ -263,9 +279,13 @@
             container.append(node('p', 'Select an investigated incident to see its findings.'));
             return;
         }
-        const status = node('span', result.mode === 'offline' ? 'Offline reasoning' : 'OpenAI-organized observations');
-        status.className = 'pill';
-        container.append(status, node('p', result.summary));
+        const status = node('span', reportModeLabel(result));
+        status.className = `pill ${result.fallback_from ? 'degraded' : result.mode !== 'offline' ? 'completed' : ''}`.trim();
+        container.append(status);
+        if (result.fallback_from && result.fallback_reason) {
+            container.append(node('p', `Fallback reason: ${result.fallback_reason}`));
+        }
+        container.append(node('p', result.summary));
         sectionText(container, 'Leading hypothesis', result.explanation);
         sectionText(container, 'Observed impact', result.impact);
         sectionList(container, 'Recommended next checks', result.next_checks);
@@ -348,6 +368,10 @@
             close: online && incident && !active && incident.status !== 'closed',
             report: online && incident?.report,
             ask: online && incident?.report && !chatPending,
+            'save-provider': online && !active && !providerPending,
+            'configure-key': !providerPending,
+            'clear-key': !providerPending,
+            'test-provider': online && !active && !providerPending,
         };
         for (const [id, enabled] of Object.entries(allowed)) {
             if (byId(id)) byId(id).disabled = !enabled;
@@ -356,14 +380,62 @@
         if (byId('locate')) byId('locate').hidden = online;
     }
 
+    function renderProvider(health, providerConfig, testResult) {
+        const pill = byId('provider-pill');
+        const statusText = byId('provider-status');
+        const modeSelect = byId('provider-mode');
+        const modelInput = byId('gemini-model');
+        const modelList = byId('gemini-models');
+        const info = testResult?.provider_status ?? health?.provider_status;
+        const configKey = JSON.stringify([providerConfig, info?.available_models ?? []]);
+        if (modeSelect && providerConfig && document.activeElement !== modeSelect && lastProviderKey !== configKey) {
+            modeSelect.value = providerConfig.reasoningMode ?? 'offline';
+        }
+        if (modelInput && providerConfig && document.activeElement !== modelInput && lastProviderKey !== configKey) {
+            modelInput.value = providerConfig.geminiModel ?? '';
+        }
+        if (modelList && info?.available_models?.length && lastProviderKey !== configKey) {
+            modelList.replaceChildren(...info.available_models.map(name => {
+                const option = node('option');
+                option.value = name;
+                return option;
+            }));
+        }
+        lastProviderKey = configKey;
+        if (!pill || !statusText || !info) return;
+        const providerTitle = info.provider === 'gemini' ? 'Gemini' : info.provider === 'openai' ? 'OpenAI' : 'Offline';
+        const pillMap = {
+            offline: ['Offline reasoning', ''],
+            not_configured: [`${providerTitle} not configured`, 'degraded'],
+            configured: [`${providerTitle} configured (unverified)`, 'running'],
+            connected: [`${providerTitle} connected`, 'completed'],
+            unavailable: [`${providerTitle} unavailable (offline fallback)`, 'failed'],
+        };
+        const [label, cls] = pillMap[info.state] ?? ['Offline reasoning', ''];
+        pill.textContent = label;
+        pill.className = `pill ${cls}`.trim();
+        const details = [info.detail];
+        if (info.provider !== 'offline') {
+            details.push(info.key_configured ? 'API key configured' : 'API key missing');
+        }
+        if (info.last_latency_ms !== null && info.last_latency_ms !== undefined) {
+            details.push(`${number(info.last_latency_ms, 0)} ms`);
+        }
+        if (info.last_usage?.totalTokenCount) {
+            details.push(`${info.last_usage.totalTokenCount} tokens`);
+        }
+        statusText.textContent = details.filter(Boolean).join(' · ');
+    }
+
     function status(value) {
         data = value;
         online = true;
         connectedOnce = true;
         if (connectionError) showError('');
         connectionError = false;
-        const { health, testbed, incidents, job, selected: selection } = value;
+        const { health, testbed, incidents, job, selected: selection, providerConfig } = value;
         byId('connection').textContent = `Local backend connected · ${health.reasoning}`;
+        renderProvider(health, providerConfig);
         if (selection !== selected) {
             selected = selection;
             chatPending = false;
@@ -474,6 +546,30 @@
     byId('review').addEventListener('click', () => perform('review', { id: selected, status: 'reviewed' }));
     byId('close').addEventListener('click', () => perform('review', { id: selected, status: 'closed' }));
     byId('report').addEventListener('click', () => send('report', { id: selected }));
+    byId('save-provider')?.addEventListener('click', () => {
+        showError('');
+        providerPending = true;
+        setButtons();
+        send('setProvider', {
+            reasoningMode: byId('provider-mode')?.value ?? 'offline',
+            geminiModel: byId('gemini-model')?.value?.trim() ?? '',
+        });
+    });
+    byId('configure-key')?.addEventListener('click', () => {
+        showError('');
+        send('configureGeminiKey');
+    });
+    byId('clear-key')?.addEventListener('click', () => {
+        showError('');
+        send('clearGeminiKey');
+    });
+    byId('test-provider')?.addEventListener('click', () => {
+        showError('');
+        providerPending = true;
+        if (byId('provider-status')) byId('provider-status').textContent = 'Testing provider connection…';
+        setButtons();
+        send('testProvider');
+    });
     byId('chat')?.addEventListener('submit', event => {
         event.preventDefault();
         const question = byId('question').value.trim();
@@ -491,10 +587,19 @@
     window.addEventListener('message', event => {
         const value = event.data;
         switch (value.type) {
-            case 'state': status(value); break;
+            case 'state':
+                providerPending = false;
+                status(value);
+                break;
+            case 'providerTest':
+                providerPending = false;
+                renderProvider(data?.health, data?.providerConfig, value.result);
+                setButtons();
+                break;
             case 'disconnected':
                 online = false;
                 busy = false;
+                providerPending = false;
                 connectionError = true;
                 chatPending = false;
                 byId('connection').textContent = 'Backend disconnected';
@@ -503,6 +608,7 @@
                 break;
             case 'error':
                 busy = false;
+                providerPending = false;
                 if (chatPending) {
                     chatPending = false;
                     const pending = byId('answer')?.lastElementChild?.lastElementChild;
@@ -514,7 +620,7 @@
             case 'answer': {
                 if (value.incidentId && value.incidentId !== selected) break;
                 chatPending = false;
-                const mode = value.mode === 'openai' ? 'OpenAI-selected answer' : 'Offline answer';
+                const mode = answerModeLabel(value);
                 const transcript = byId('answer');
                 const turn = transcript.lastElementChild ?? node('div');
                 turn.lastElementChild?.remove();

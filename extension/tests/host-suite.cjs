@@ -35,7 +35,8 @@ async function run() {
     assert.ok(api.testing, 'extension is running in test mode');
     const { testing } = api;
     const commands = await vscode.commands.getCommands(true);
-    assert.ok(['open', 'connect', 'locate'].every(command => commands.includes(`incidentCommander.${command}`)));
+    assert.ok(['open', 'connect', 'locate', 'configureGeminiKey', 'clearGeminiKey', 'testProvider']
+        .every(command => commands.includes(`incidentCommander.${command}`)));
 
     let state;
     let fault;
