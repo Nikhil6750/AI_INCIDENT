@@ -1,0 +1,48 @@
+{
+  "name": "ai-incident-commander",
+  "displayName": "AI Incident Commander",
+  "description": "Investigate evidence from a local distributed incident testbed",
+  "version": "0.1.0",
+  "publisher": "nikhil6750",
+  "repository": {"type": "git", "url": "https://github.com/Nikhil6750/AI_INCIDENT.git"},
+  "engines": {"vscode": "^1.93.0"},
+  "categories": ["Other"],
+  "main": "./dist/extension.js",
+  "extensionKind": ["ui"],
+  "activationEvents": ["onView:incidentCommander.sidebar"],
+  "capabilities": {"untrustedWorkspaces": {"supported": false}, "virtualWorkspaces": false},
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [{"id": "incidentCommander", "title": "AI Incident Commander", "icon": "media/activity.svg"}]
+    },
+    "views": {
+      "incidentCommander": [{"id": "incidentCommander.sidebar", "name": "Incident Commander", "type": "webview"}]
+    },
+    "commands": [
+      {"command": "incidentCommander.open", "title": "AI Incident Commander: Open Investigation Dashboard"},
+      {"command": "incidentCommander.connect", "title": "AI Incident Commander: Connect or Start Local Backend"}
+    ],
+    "configuration": {
+      "title": "AI Incident Commander",
+      "properties": {
+        "incidentCommander.projectPath": {"type": "string", "default": "", "scope": "machine", "description": "Path to the AI Incident Commander repository."},
+        "incidentCommander.backendPort": {"type": "number", "default": 8765, "minimum": 1024, "maximum": 65535, "scope": "machine", "description": "Loopback backend port."},
+        "incidentCommander.testbedBasePort": {"type": "number", "default": 8810, "minimum": 1024, "maximum": 65531, "scope": "machine", "description": "Starting port for the five testbed services."}
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "test": "npm run compile && node --test tests/unit.test.cjs",
+    "test:host": "npm run compile && node tests/run-host.cjs",
+    "package": "npm run compile && vsce package --allow-missing-repository --out ../.local/ai-incident-commander-0.1.0.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "~1.93.0",
+    "@vscode/test-electron": "^2.5.2",
+    "@vscode/vsce": "^3.6.0",
+    "linkedom": "^0.18.12",
+    "typescript": "^5.8.3"
+  }
+}

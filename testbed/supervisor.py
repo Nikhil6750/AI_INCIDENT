@@ -65,7 +65,7 @@ class Supervisor:
                         cwd=Path(__file__).resolve().parent.parent,
                         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
                     )
-            deadline = monotonic() + 15
+            deadline = monotonic() + 30
             pending = set(SERVICES)
             while pending and monotonic() < deadline:
                 for service in sorted(pending):

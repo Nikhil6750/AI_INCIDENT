@@ -18,11 +18,11 @@ def ratio(numerator, denominator):
     return numerator / denominator if denominator else 0.0
 
 
-def evaluate(base_port: int, repeats: int):
+def evaluate(base_port: int, repeats: int, work_dir: Path):
     labels = json.loads(GROUND_TRUTH.read_text(encoding="utf-8"))
     results = []
     for trial in range(1, repeats + 1):
-        with TemporaryDirectory(prefix="aic-evaluation-") as folder:
+        with TemporaryDirectory(prefix="trial-", dir=work_dir, ignore_cleanup_errors=True) as folder:
             pipeline = Pipeline(Path(folder), base_port)
             pipeline.provider = None
             try:
@@ -94,8 +94,8 @@ def main():
     parser.add_argument("--repeats", type=int, choices=range(1, 11), default=3)
     parser.add_argument("--out", type=Path, default=ROOT / ".local" / "evaluation")
     args = parser.parse_args()
-    results = evaluate(args.base_port, args.repeats)
     args.out.mkdir(parents=True, exist_ok=True)
+    results = evaluate(args.base_port, args.repeats, args.out)
     (args.out / "results.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     lines = ["# Preliminary local evaluation", "",
              f"{args.repeats} independent service sessions with eight fresh normal training windows each.",

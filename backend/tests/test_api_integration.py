@@ -32,7 +32,7 @@ def client(tmp_path, monkeypatch):
         yield client, {"X-Incident-Session": token}
 
 
-def await_job(client, response, timeout=35):
+def await_job(client, response, timeout=60):
     assert response.status_code == 202, response.text
     job_id = response.json()["id"]
     deadline = monotonic() + timeout

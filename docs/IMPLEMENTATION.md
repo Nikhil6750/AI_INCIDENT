@@ -1,0 +1,42 @@
+# Implementation notes
+
+## Telemetry and features
+
+The testbed measures inbound request latency and HTTP outcomes, outbound dependency calls, structured informational and error logs, health probe outcomes, worker startup deployment events and configuration reload events. The pipeline groups actual inbound spans to calculate counts, failures, request rate, error rate and p95 duration. It aligns chart windows in one-second buckets and retains complete span IDs and parent relationships. Services that lack observations surface data quality notices. A successful independent health probe can establish availability when a service received no checkout requests.
+
+Training uses eight normal batches per service after a warm-up. Detection applies a configurable-in-code p95 threshold of the larger of 2.5 times the training median and the median plus 140 ms. Error rate compares against the larger of 15% and training median plus 10 percentage points. Trace and log rules flag failures, timeouts, missing availability and slow spans. A seeded Isolation Forest uses p95 latency, error rate and request rate. An outlier needs a material latency or error shift to count as an anomaly. The dashboard identifies each detection method.
+
+## Fault behaviors
+
+| Scenario | Actual testbed effect |
+| --- | --- |
+| Normal | Enables the SQLite ledger, checkout currency and inventory reservations. |
+| Payment latency | Adds 300 ms of processing time inside Payment. |
+| Payment database | Database tries to open the unavailable local ledger using SQLite read/write mode. Payment receives an HTTP failure which propagates to Order and Gateway. |
+| Inventory unavailable | Inventory rejects reservation requests and its availability probe reports HTTP 503. |
+| Cascade | Payment takes 900 ms before calling Database. Order's 600 ms request deadline expires and Gateway receives an upstream failure. |
+| Configuration regression | Reloads Order configuration with an empty currency value, which fails checkout validation. |
+
+## Ranking heuristic
+
+| Points | Observation |
+| --- | --- |
+| +2 | The candidate has a critical anomaly. |
+| +5 | A local failed request has no observed failed outgoing call in the same trace. |
+| +2 | That local failure was recorded before its caller recorded the failed dependency call. |
+| +7 | A service emitted a specific local error. |
+| +5 | An independent availability probe failed. |
+| +4 | p95 latency crossed the service threshold. |
+| +5 | A slow request spent at least 130 ms outside the union of observed downstream call intervals. |
+| +3 | A caller recorded a failed dependency call to the candidate. |
+| +4 | An upstream request timed out while the candidate showed elevated local latency. |
+| −8 | A failed outgoing dependency call supports a propagated symptom explanation. |
+| +4 | A recorded local configuration change preceded a local failed request. |
+
+The leading explanation requires a minimum score of six, verified direct evidence and successful verification of all its structured claims. Ranking points express heuristic support. Impact counts correlated traces and affected upstream nodes in the observed batch. Candidates can remain visible as uncertain alternatives.
+
+## Optional reasoning provider
+
+The default report and chatbot use a deterministic generator. To authorize OpenAI requests, set `AIC_REASONING=openai`, `AIC_OPENAI_MODEL` to an approved model and `OPENAI_API_KEY` in the backend process environment. The extension inherits the environment from the VS Code process if it starts the backend. An existing backend needs a restart to change providers.
+
+The adapter receives bounded categories, sanitized measurements and the operator's chat question when applicable. It can select and order vetted statements or answer topics. The backend accepts only known option IDs and produces the displayed wording from verified observations. Invalid output, SDK-independent HTTP failure and timeout use the offline fallback. No live provider request is required for the demonstration. [OpenAI Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
