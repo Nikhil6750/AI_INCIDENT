@@ -1,0 +1,8 @@
+{
+  "normal": null,
+  "payment-latency": "payment",
+  "payment-database": "database",
+  "inventory-unavailable": "inventory",
+  "cascade": "payment",
+  "configuration-regression": "order"
+}
