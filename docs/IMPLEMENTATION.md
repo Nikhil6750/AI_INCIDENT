@@ -4,7 +4,9 @@
 
 The testbed measures inbound request latency and HTTP outcomes, outbound dependency calls, structured informational and error logs, health probe outcomes, worker startup deployment events and configuration reload events. The pipeline groups actual inbound spans to calculate counts, failures, request rate, error rate and p95 duration. It aligns chart windows in one-second buckets and retains complete span IDs and parent relationships. Services that lack observations surface data quality notices. A successful independent health probe can establish availability when a service received no checkout requests.
 
-Training uses eight normal batches per service after a warm-up. Detection applies a configurable-in-code p95 threshold of the larger of 2.5 times the training median and the median plus 140 ms. Error rate compares against the larger of 15% and training median plus 10 percentage points. Trace and log rules flag failures, timeouts, missing availability and slow spans. A seeded Isolation Forest uses p95 latency, error rate and request rate. An outlier needs a material latency or error shift to count as an anomaly. The dashboard identifies each detection method.
+Training uses eight normal batches per service after a warm-up. Detection applies a configurable-in-code p95 threshold of the larger of 2.5 times the training median and the median plus 140 ms. Error rate compares against the larger of 15% and training median plus 10 percentage points. Trace and log rules flag failures, timeouts, missing availability and slow spans. A seeded Isolation Forest uses p95 latency, error rate and request rate. In a batch with multiple requests, latency-only detection needs at least two supporting slow requests. The dashboard identifies each detection method.
+
+An Isolation Forest outlier strengthens an incident when a threshold, health, trace or log observation corroborates it. An isolated model outlier stays in the anomaly count. Repeated windows with the same local error are associated with the original incident even if upstream symptoms vary.
 
 ## Fault behaviors
 
@@ -40,3 +42,17 @@ The leading explanation requires a minimum score of six, verified direct evidenc
 The default report and chatbot use a deterministic generator. To authorize OpenAI requests, set `AIC_REASONING=openai`, `AIC_OPENAI_MODEL` to an approved model and `OPENAI_API_KEY` in the backend process environment. The extension inherits the environment from the VS Code process if it starts the backend. An existing backend needs a restart to change providers.
 
 The adapter receives bounded categories, sanitized measurements and the operator's chat question when applicable. It can select and order vetted statements or answer topics. The backend accepts only known option IDs and produces the displayed wording from verified observations. Invalid output, SDK-independent HTTP failure and timeout use the offline fallback. No live provider request is required for the demonstration. [OpenAI Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
+
+## Installed extension
+
+The extension ID is `nikhil6750.ai-incident-commander`. The manifest contributes the Activity Bar container and webview. Opening the sidebar or dashboard resolves the project from the explicit setting, open workspace, development checkout or last valid saved location. **Locate project** lets the operator update the profile's saved path. The extension uses an explicit virtual-environment Python path and checks the loopback backend's checkout fingerprint. Concurrent connection attempts in a window share startup, and the backend's reserved socket prevents two servers from binding the configured port.
+
+Offline chat separates observed anomalies and probable causes. Recovery answers require a newer window with measured checkout results and service health probes. When the window is missing or still degraded the answer marks recovery as unverified.
+
+## Service startup and readiness
+
+Each testbed worker uses the repository's virtual-environment Python and binds to its assigned loopback port. Workers write their bind and listen phases to `.local/testbed`. Startup verifies all five workers via independent authenticated HTTP probes. Port ownership, an early process exit, an identity mismatch and a failed readiness probe produce distinct errors. The supervisor stops only the workers it started.
+
+The Extension Host and the supervisor signal their children through an owned stdin pipe. Windows uses nonblocking pipe inspection so that waiting for the parent cannot stall native NumPy initialization. Closing the owning pipe shuts down the process.
+
+The control API and telemetry aggregation can run before NumPy or scikit-learn load. Inclusive p95 interpolation uses the Python standard library. Baseline training accepts eight complete normal checkout batches with successful probes, and the API reports acquisition and model-training progress separately. Latency-related degradation uses the same trained threshold as incident detection. Current health and recovery use windows collected by the current testbed, while incident history retains the original evidence windows.

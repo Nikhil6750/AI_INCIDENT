@@ -46,14 +46,23 @@ class Pipeline:
 
     def status(self) -> TestbedStatus:
         running = self.testbed.running
-        snapshot = self.storage.snapshot() if running else None
+        snapshot = self.live_snapshot()
         return TestbedStatus(
             running=running, scenario=self.testbed.scenario, ports=self.testbed.ports,
+            starting=self.testbed.starting,
             baseline_windows=self.detector.windows,
             states=snapshot.health if snapshot else [Health(service=s, state="unknown") for s in SERVICES],
             issue="A service exited unexpectedly. Start or stop the testbed to reset it."
-            if self.testbed.children and len(self.testbed.children) == len(SERVICES) and not running else None,
+            if self.testbed.children and len(self.testbed.children) == len(SERVICES)
+            and not running and not self.testbed.starting else None,
         )
+
+    def live_snapshot(self) -> Snapshot | None:
+        if not self.testbed.running:
+            return None
+        snapshot = self.storage.snapshot()
+        started_at = self.testbed.started_at
+        return snapshot if snapshot and started_at and snapshot.window.start >= started_at else None
 
     def job(self, job_id: str | None = None) -> Job | None:
         with self.lock:
@@ -101,11 +110,23 @@ class Pipeline:
         self.stage(job, Stage.COLLECTION, "running", "Starting five local services and collecting baseline batches.")
         self.testbed.start()
         if not self.detector.windows:
+            self.stage(job, Stage.COLLECTION, "running", "All five workers are ready. Collecting the normal baseline.")
             self.testbed.exercise(3, Scenario.NORMAL)
             batches = []
-            for _ in range(8):
+            for _ in range(12):
                 window, _ = self.testbed.exercise(4)
-                batches.append(prepare(self.storage.raw(window), window, SERVICES))
+                snapshot = prepare(self.storage.raw(window), window, SERVICES)
+                if (len(snapshot.metrics) == len(SERVICES)
+                    and all(row.count == 4 and row.failures == 0 for row in snapshot.metrics)
+                    and all(row.probe and row.probe.outcome == "ok" for row in snapshot.health)):
+                    batches.append(snapshot)
+                    self.stage(job, Stage.COLLECTION, "running", f"Collected {len(batches)} of 8 clean baseline batches.")
+                if len(batches) == 8:
+                    break
+            if len(batches) < 8:
+                self.testbed.stop()
+                raise TestbedError(f"Only {len(batches)} of 8 clean baseline batches collected. Check the worker logs and retry.")
+            self.stage(job, Stage.COLLECTION, "running", "Training the anomaly models from eight normal batches.")
             self.detector.train(batches)
         self.run_scenario(job, self.testbed.scenario or Scenario.NORMAL)
 
@@ -124,7 +145,6 @@ class Pipeline:
         self.stage(job, Stage.COLLECTION, "completed", f"{len(raw)} raw telemetry records.")
         self.stage(job, Stage.PREPROCESSING, "running")
         snapshot = prepare(raw, window, SERVICES)
-        self.storage.save_snapshot(snapshot)
         self.stage(job, Stage.PREPROCESSING, "completed" if snapshot.records else "unavailable",
                    f"{len(snapshot.metrics)} service aggregates. {len(snapshot.issues)} data quality notices.")
         return snapshot
@@ -132,6 +152,11 @@ class Pipeline:
     def detect_window(self, snapshot: Snapshot, job: Job) -> list[Incident]:
         self.stage(job, Stage.ANOMALY, "running")
         anomalies = self.detector.detect(snapshot)
+        slow = {item.service for item in anomalies if item.type == "p95 latency"}
+        for health in snapshot.health:
+            if health.state == "healthy" and health.service in slow:
+                health.state = "degraded"
+        self.storage.save_snapshot(snapshot)
         self.stage(job, Stage.ANOMALY, "completed" if snapshot.records else "unavailable",
                    f"{len(anomalies)} anomalies. {len(self.detector.models)} trained service models.")
         self.stage(job, Stage.INCIDENT, "running")

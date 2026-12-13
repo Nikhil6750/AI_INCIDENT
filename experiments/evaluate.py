@@ -38,7 +38,6 @@ def evaluate(base_port: int, repeats: int, work_dir: Path):
                     job = Job()
                     window, onset = pipeline.testbed.exercise(6, Scenario(scenario_name))
                     snapshot = prepare(pipeline.storage.raw(window), window, SERVICES)
-                    pipeline.storage.save_snapshot(snapshot)
                     incidents = pipeline.detect_window(snapshot, job)
                     ranked, times, delays = [], [], []
                     verified = rejected = 0

@@ -6,9 +6,7 @@ import sys
 from pathlib import Path
 from threading import Thread
 
-import uvicorn
-
-from .api import create_app
+from .parent_pipe import wait_for_parent_signal
 
 
 def main():
@@ -29,9 +27,15 @@ def main():
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         try:
             sock.bind(("127.0.0.1", args.port))
-            sock.listen()
         except OSError:
             parser.exit(1, f"Local backend port {args.port} is in use.\n")
+        print(f"Preparing local backend on 127.0.0.1:{args.port}", file=sys.stderr, flush=True)
+        for setting in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+            os.environ.setdefault(setting, "1")
+        import uvicorn
+
+        from .api import create_app
+
         directory = args.data_dir.resolve()
         directory.mkdir(parents=True, exist_ok=True)
         token_path = directory / f"session-{args.port}.key"
@@ -45,7 +49,7 @@ def main():
                                                access_log=False, timeout_graceful_shutdown=3))
 
         def watch():
-            sys.stdin.buffer.read(1)
+            wait_for_parent_signal()
             server.should_exit = True
 
         if args.watch_stdin:

@@ -16,7 +16,9 @@
 
 ## Request and process boundaries
 
-The backend occupies loopback port 8765 by default. It starts one worker process per testbed service on five contiguous loopback ports. Each child receives a per-supervisor request credential. The backend's state-changing routes require a separate local session credential. The extension host reads that credential on disk and sends requests on the webview's behalf.
+The FastAPI backend occupies loopback port 8765 by default. It starts one standard-library HTTP worker per testbed service on five contiguous loopback ports. Each child receives a per-supervisor request credential. The supervisor verifies all five identities through authenticated readiness probes before the testbed is marked running. The backend's state-changing routes require a separate local session credential. The extension uses direct loopback HTTP and checks the backend's checkout fingerprint before forwarding authenticated requests. The VS Code host owns the backend it starts and signals shutdown over stdin. Other windows can reuse the matching loopback server while it is available.
+
+The selected incident graph carries the backend's leading evidence-supported hypothesis and affected service set. The webview uses red for the suspected service and orange for affected callers or dependencies. Nodes and arrows open the evidence linked to that recorded window. Recovery chat compares a later checkout batch and health probes against the selected incident window.
 
 Clients propagate a trace ID and the outgoing caller span ID over HTTP. A service records an inbound span and optional log tied to that trace, with outgoing spans parented to its inbound span. The parent of the next service's inbound span is the caller's outgoing span. The supervisor measures availability from real HTTP responses to health probes.
 

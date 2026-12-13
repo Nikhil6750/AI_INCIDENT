@@ -1,7 +1,6 @@
 import socket
 from contextlib import ExitStack
 from time import monotonic, sleep
-from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -27,7 +26,7 @@ def free_block():
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("AIC_REASONING", "offline")
-    token = uuid4().hex
+    token = "in-process-test-session"
     with TestClient(create_app(tmp_path, free_block(), token), base_url="http://127.0.0.1") as client:
         yield client, {"X-Incident-Session": token}
 
@@ -106,6 +105,21 @@ def test_live_workflow_and_recovery(client):
         assert top["service"] == cause
         assert incident["report"]["explanation"].startswith(f"Leading hypothesis for {cause}.")
         assert top["verification"] and all(item["status"] == "verified" for item in top["verification"])
+        graph = api.get(f"/graph?incident_id={incident_id}").json()
+        assert graph["suspected_service"] == cause
+        assert cause in graph["affected_services"]
+        observed = api.post(f"/incidents/{incident_id}/ask", headers=headers,
+                            json={"question": "What happened to the system?"}).json()
+        assert observed["mode"] == "offline" and cause in observed["answer"]
+        assert "Probable cause" in observed["answer"] and observed["evidence_ids"]
+        search = api.post(f"/incidents/{incident_id}/ask", headers=headers,
+                          json={"question": "Which service caused the incident?"}).json()
+        assert search["topic"] == "cause" and cause in search["answer"]
+        export = api.get(f"/incidents/{incident_id}/report")
+        assert export.status_code == 200 and "Verified observations" in export.text
+        active = api.post(f"/incidents/{incident_id}/ask", headers=headers,
+                          json={"question": "Has the system recovered?"}).json()
+        assert active["topic"] == "recovery" and "unverified" in active["answer"]
         if scenario == Scenario.DATABASE:
             assert "gateway" in top["affected_services"]
             assert any(row["source"] == "payment" and row["target"] == "database" and row["failures"]
@@ -131,6 +145,13 @@ def test_live_workflow_and_recovery(client):
         recovered = await_job(api, api.post("/testbed/restore", headers=headers))
         assert recovered["incident_ids"] == []
         assert all(row["state"] == "healthy" for row in api.get("/services").json())
+        assert api.get(f"/incidents/{incident_id}").status_code == 200
+        recovery = api.post(f"/incidents/{incident_id}/ask", headers=headers,
+                            json={"question": "Has the system recovered?"}).json()
+        assert "Recovery observed" in recovery["answer"]
+        assert "6 checkout requests" in recovery["answer"]
+        assert all(api.get(f"/evidence/{record}").status_code == 200 for record in recovery["evidence_ids"])
+        assert api.get("/graph").json()["suspected_service"] is None
 
     assert len(api.get("/incidents").json()) == 5
     await_job(api, api.post("/testbed/stop", headers=headers))

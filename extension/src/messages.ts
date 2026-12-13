@@ -9,7 +9,7 @@ export const scenarios = [
 
 type Scenario = typeof scenarios[number][0];
 export type Message =
-    | { type: 'ready' | 'refresh' | 'connect' | 'dashboard' | 'start' | 'stop' | 'restore' }
+    | { type: 'ready' | 'refresh' | 'connect' | 'locate' | 'dashboard' | 'start' | 'stop' | 'restore' }
     | { type: 'scenario'; scenario: Scenario }
     | { type: 'select'; id: string | null }
     | { type: 'investigate' | 'report' | 'evidence'; id: string }
@@ -24,7 +24,7 @@ export function parse(raw: unknown): Message | undefined {
     if (!raw || typeof raw !== 'object') return undefined;
     const value = raw as Record<string, unknown>;
     switch (value.type) {
-        case 'ready': case 'refresh': case 'connect': case 'dashboard':
+        case 'ready': case 'refresh': case 'connect': case 'locate': case 'dashboard':
         case 'start': case 'stop': case 'restore':
             return { type: value.type };
         case 'scenario': {

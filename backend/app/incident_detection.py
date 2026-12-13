@@ -6,9 +6,18 @@ from .models import Anomaly, Incident, Snapshot, Step
 
 
 def signature(anomalies: list[Anomaly]) -> set[tuple[str, str]]:
-    core = {(row.service, row.type) for row in anomalies if
-            row.method == "log_rule" or row.type in {"availability", "failed spans", "dependency timeout"}}
-    return core or {(row.service, row.type) for row in anomalies if row.type == "p95 latency"}
+    local_errors = {
+        (row.service, row.type) for row in anomalies
+        if row.method == "log_rule"
+        and not row.type.rsplit(" · ", 1)[-1].startswith(("dependency.", "load."))
+    }
+    if local_errors:
+        return local_errors
+    for kind in ("availability", "dependency timeout", "failed spans", "p95 latency"):
+        anchors = {(row.service, row.type) for row in anomalies if row.type == kind}
+        if anchors:
+            return anchors
+    return set()
 
 
 def identify(anomalies: list[Anomaly], snapshot: Snapshot, graph: nx.DiGraph,
@@ -28,6 +37,9 @@ def identify(anomalies: list[Anomaly], snapshot: Snapshot, graph: nx.DiGraph,
     incidents = []
     for component in nx.connected_components(groups):
         members = [item for item in anomalies if item.id in component]
+        # A learned outlier can strengthen a measured incident, but alone it has no interpretable trigger.
+        if all(item.method == "isolation_forest" for item in members):
+            continue
         names = sorted({item.service for item in members})
         severity = "critical" if any(item.severity == "critical" for item in members) else "warning"
         anchors = signature(members)

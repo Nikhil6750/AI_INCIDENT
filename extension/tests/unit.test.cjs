@@ -1,10 +1,13 @@
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const { createServer } = require('node:http');
 const { test } = require('node:test');
 const vm = require('node:vm');
 const { parseHTML } = require('linkedom');
 const { parse } = require('../dist/messages.js');
 const { Backend } = require('../dist/backend.js');
+const { locateProject, projectPath } = require('../dist/project.js');
 
 const id = 'a'.repeat(32);
 
@@ -22,6 +25,28 @@ test('webview messages validate routes, scenario IDs and question bounds', () =>
 test('a failed backend connection gives a usable loopback error', async () => {
     const backend = new Backend({ root: '.', port: 0, basePort: 8810 });
     await assert.rejects(backend.health(), /Cannot reach AI Incident Commander/);
+});
+
+test('validates remembered roots and refuses relative or unrelated project paths', () => {
+    const repo = path.resolve(__dirname, '..', '..');
+    assert.equal(projectPath('.'), undefined);
+    assert.equal(projectPath(path.join(repo, 'extension')), undefined);
+    assert.equal(locateProject([undefined, path.join(repo, 'extension'), repo]), projectPath(repo));
+});
+
+test('does not start against a conflicting loopback service or a different checkout', async t => {
+    let response;
+    const server = createServer((_request, reply) => {
+        reply.setHeader('Content-Type', 'application/json');
+        reply.end(JSON.stringify(response));
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    const backend = new Backend({ root: '.', port: server.address().port, basePort: 8810 });
+    response = { service: 'App using the configured port' };
+    await assert.rejects(backend.ensure(), /in use by another application/);
+    response = { service: 'AI Incident Commander', state_key: 'another-checkout' };
+    await assert.rejects(backend.ensure(), /serving another checkout/);
 });
 
 test('webview renders real-shaped incident data, evidence and errors as text', () => {
@@ -54,9 +79,16 @@ test('webview renders real-shaped incident data, evidence and errors as text', (
         incidents: [{ id, status: 'findings ready', severity: 'critical', services: ['database'],
             detected_at: '2026-12-13T00:00:00Z', stages: [{ stage: 'Evidence Verification', state: 'completed', detail: '' }],
             candidates: [], findings: [], anomalies: [], report }],
-        job: { id, state: 'completed', detail: '1 incident', stages: [] }, graph: { nodes: [], edges: [] }, telemetry: null });
+        job: { id, state: 'completed', detail: '1 incident', stages: [] },
+        graph: { nodes: [{service: 'payment', state: 'critical'}, {service: 'database', state: 'critical'}],
+            edges: [{source: 'payment', target: 'database', calls: 6, failures: 6, evidence_ids: [id]}],
+            suspected_service: 'database', affected_services: ['payment', 'database'] }, telemetry: null });
     assert.match(document.getElementById('root-cause').textContent, /Offline reasoning.*Database connection failed/);
     assert.match(document.getElementById('stages').textContent, /Evidence Verification/);
+    assert.equal(document.querySelector('.graph-node.suspected').getAttribute('aria-label'), 'database · suspected cause');
+    assert.equal(document.querySelector('.graph-node.affected').getAttribute('aria-label'), 'payment · affected');
+    document.querySelector('.edge-control').dispatchEvent(new window.Event('click'));
+    assert.match(document.getElementById('service-detail').textContent, /payment → database.*6 failed/);
     document.getElementById('restore').click();
     assert.deepEqual(sent.map(message => message.type), ['ready', 'restore']);
     receive({ type: 'evidence', record: { message: '<img src=x onerror=alert(1)>' } });

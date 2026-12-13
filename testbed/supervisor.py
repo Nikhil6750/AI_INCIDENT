@@ -4,6 +4,7 @@ import secrets
 import socket
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from time import monotonic, perf_counter, sleep
@@ -28,13 +29,17 @@ class Supervisor:
         self.children: dict[str, subprocess.Popen] = {}
         self.directory = storage.directory / "testbed"
         self.scenario: Scenario | None = None
+        self.started_at: datetime | None = None
+        self.starting = False
         self.key = secrets.token_urlsafe(32)
         self.client = httpx.Client(headers={"x-testbed-key": self.key}, trust_env=False)
 
     @property
     def running(self) -> bool:
         children = tuple(self.children.values())
-        return len(children) == len(SERVICES) and all(child.poll() is None for child in children)
+        return self.started_at is not None and len(children) == len(SERVICES) and all(
+            child.poll() is None for child in children
+        )
 
     def start(self):
         if self.running:
@@ -56,6 +61,7 @@ class Supervisor:
         env.update(AIC_TESTBED_PORTS=json.dumps(self.ports), AIC_TESTBED_KEY=self.key,
                    AIC_TESTBED_STATE=str(self.directory.resolve()),
                    AIC_TESTBED_RAW=str(self.storage.raw_path.resolve()), PYTHONUTF8="1")
+        self.starting = True
         try:
             for service in reversed(SERVICES):
                 with (self.directory / f"{service}.log").open("wb") as log:
@@ -67,27 +73,42 @@ class Supervisor:
                     )
             deadline = monotonic() + 30
             pending = set(SERVICES)
-            while pending and monotonic() < deadline:
-                for service in sorted(pending):
-                    if self.children[service].poll() is not None:
-                        raise TestbedError(f"{service} exited at startup. See the local testbed logs.")
-                    probe = self.probe(service)
-                    if probe.outcome == "ok":
-                        pending.remove(service)
-                if pending:
-                    sleep(0.10)
+            last = {}
+            with ThreadPoolExecutor(max_workers=len(SERVICES)) as probes:
+                while pending and monotonic() < deadline:
+                    services = sorted(pending)
+                    for service in services:
+                        exit_code = self.children[service].poll()
+                        if exit_code is not None:
+                            raise TestbedError(f"{service} exited at startup ({exit_code}). See {self.directory / (service + '.log')}.")
+                    for probe in probes.map(self.probe, services):
+                        last[probe.service] = probe
+                        if probe.outcome == "ok":
+                            pending.remove(probe.service)
+                        elif probe.status == 403 or probe.code == "health.identity_mismatch":
+                            raise TestbedError(f"Port {self.ports[probe.service]} did not identify the expected {probe.service} worker.")
+                    if pending:
+                        sleep(0.10)
             if pending:
-                raise TestbedError(f"Startup timed out waiting for {', '.join(sorted(pending))}.")
+                summary = ", ".join(
+                    f"{service}:{self.ports[service]} ({last[service].code or last[service].status})"
+                    for service in sorted(pending)
+                )
+                raise TestbedError(f"Workers did not become ready: {summary}. See logs in {self.directory}.")
             collect(self.storage.raw_path, *(Evidence(
                 kind="change", service=service, operation="start local service",
                 code="deployment.started", message="Local service process became ready.",
             ) for service in SERVICES))
             self.scenario = Scenario.NORMAL
+            self.started_at = now()
         except BaseException:
             self.stop()
             raise
+        finally:
+            self.starting = False
 
     def stop(self):
+        self.started_at = None
         for child in self.children.values():
             if child.stdin:
                 child.stdin.close()
@@ -107,9 +128,17 @@ class Supervisor:
         try:
             response = self.client.get(f"http://127.0.0.1:{self.ports[service]}/health", timeout=0.65)
             status = response.status_code
-            code = {503: "health.unavailable"}.get(status)
+            code = {403: "health.unauthorized", 503: "health.unavailable"}.get(status)
             success = status == 200 and response.json().get("service") == service
-        except (httpx.RequestError, ValueError, AttributeError):
+            if status == 200 and not success:
+                code = "health.identity_mismatch"
+        except (ValueError, AttributeError):
+            success = False
+            code = "health.identity_mismatch"
+        except httpx.TimeoutException:
+            success = False
+            code = "health.timeout"
+        except httpx.RequestError:
             success = False
             code = "health.unreachable"
         return Evidence(kind="health", service=service, operation="GET /health", status=status,

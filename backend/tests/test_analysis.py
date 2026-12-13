@@ -75,6 +75,10 @@ def test_statistical_and_isolation_forest():
     assert detector.models.keys() == {"database", "payment"}
     for _ in range(3):
         assert detector.detect(prepare(*sample(latency=16))) == []
+    rows, window = sample(latency=16)
+    spike = next(row for row in rows if row["service"] == "payment" and row["peer"] is None)
+    spike["duration_ms"] = 450
+    assert detector.detect(prepare(rows, window)) == []
     anomalies = detector.detect(prepare(*sample(latency=340)))
     assert any(row.type == "p95 latency" and row.method == "threshold" for row in anomalies)
     assert any(row.method == "isolation_forest" for row in anomalies)
@@ -86,7 +90,11 @@ def test_grouping_dependency_propagation_and_ranking():
     assert incident.services == ["database", "payment"]
     assert upstream(graph, "database") == {"payment"}
     assert downstream(graph, "payment") == {"database"}
-    grouped = identify(incident.anomalies, snapshot, graph, [incident], incident.stages)
+    payment = next(item for item in incident.anomalies if item.service == "payment")
+    isolated = payment.model_copy(update={"method": "isolation_forest", "type": "feature vector outlier"})
+    assert identify([isolated], snapshot, graph, [], incident.stages) == []
+    noisy_timeout = payment.model_copy(update={"id": uid(), "type": "dependency timeout"})
+    grouped = identify([*incident.anomalies, noisy_timeout], snapshot, graph, [incident], incident.stages)
     assert len(grouped) == 1 and grouped[0].id == incident.id
     findings = InvestigationManager().investigate(Context(incident, snapshot, graph))
     candidates = rank(incident, findings)

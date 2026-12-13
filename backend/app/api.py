@@ -1,5 +1,7 @@
 import hmac
+import os
 from contextlib import asynccontextmanager
+from hashlib import sha256
 from pathlib import Path
 from typing import Annotated
 
@@ -8,7 +10,7 @@ from fastapi.responses import PlainTextResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .dependency_analysis import build, serialize
-from .llm import ask, markdown
+from .llm import ask, leading, markdown
 from .models import (
     Answer, BackendHealth, Candidate, Evidence, Graph, Health, Incident, Job, Question,
     ReviewRequest, Scenario, ScenarioRequest, Snapshot, Step, TestbedStatus,
@@ -17,6 +19,7 @@ from .pipeline import BusyError, Pipeline
 
 
 def create_app(directory: Path, base_port: int, credential: str) -> FastAPI:
+    state_key = sha256(os.path.normcase(str(directory.resolve())).encode()).hexdigest()
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.pipeline = Pipeline(directory, base_port)
@@ -48,7 +51,7 @@ def create_app(directory: Path, base_port: int, credential: str) -> FastAPI:
 
     def snapshot_or_404(engine: Pipeline, incident_id: str | None) -> Snapshot:
         window = incident_or_404(engine, incident_id).window if incident_id else None
-        snapshot = engine.storage.snapshot(window)
+        snapshot = engine.storage.snapshot(window) if window else engine.live_snapshot()
         if not snapshot:
             raise HTTPException(404, "No telemetry window is available.")
         return snapshot
@@ -61,7 +64,7 @@ def create_app(directory: Path, base_port: int, credential: str) -> FastAPI:
 
     @app.get("/health")
     def health(engine: Pipeline = Engine) -> BackendHealth:
-        return BackendHealth(reasoning="openai enabled" if engine.provider else "offline")
+        return BackendHealth(reasoning="openai enabled" if engine.provider else "offline", state_key=state_key)
 
     @app.get("/testbed")
     def status(engine: Pipeline = Engine) -> TestbedStatus:
@@ -110,7 +113,14 @@ def create_app(directory: Path, base_port: int, credential: str) -> FastAPI:
     def graph(incident_id: str | None = None, engine: Pipeline = Engine) -> Graph:
         if not incident_id and not engine.testbed.running:
             return Graph(nodes=engine.status().states, edges=[])
-        snapshot = (snapshot_or_404(engine, incident_id) if incident_id else engine.storage.snapshot())
+        if incident_id:
+            incident = incident_or_404(engine, incident_id)
+            result = serialize(build(snapshot_or_404(engine, incident_id)))
+            hypothesis = leading(incident)
+            result.suspected_service = hypothesis.service if hypothesis else None
+            result.affected_services = sorted(set(incident.services) | set(hypothesis.affected_services if hypothesis else []))
+            return result
+        snapshot = engine.live_snapshot()
         return serialize(build(snapshot)) if snapshot else Graph(nodes=engine.status().states, edges=[])
 
     @app.get("/evidence/{evidence_id}")
@@ -158,7 +168,8 @@ def create_app(directory: Path, base_port: int, credential: str) -> FastAPI:
 
     @app.post("/incidents/{incident_id}/ask", dependencies=[Local])
     def question(incident_id: str, body: Question, engine: Pipeline = Engine) -> Answer:
-        return ask(incident_or_404(engine, incident_id), body.question, engine.provider)
+        return ask(incident_or_404(engine, incident_id), body.question, engine.provider,
+                   live=engine.live_snapshot())
 
     @app.get("/incidents/{incident_id}/report", response_class=PlainTextResponse)
     def export(incident_id: str, engine: Pipeline = Engine):

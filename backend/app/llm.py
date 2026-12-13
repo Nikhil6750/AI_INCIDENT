@@ -4,7 +4,7 @@ from typing import Protocol
 
 import httpx
 
-from .models import Answer, Candidate, Claim, Incident, Report
+from .models import Answer, Candidate, Claim, Incident, Report, Snapshot
 
 
 class ExplanationProvider(Protocol):
@@ -121,7 +121,33 @@ def explain(incident: Incident, provider: ExplanationProvider | None = None) -> 
     )
 
 
-def ask(incident: Incident, question: str, provider: ExplanationProvider | None = None) -> Answer:
+def recovery(incident: Incident, live: Snapshot | None) -> Answer:
+    if not live or live.window.start <= (incident.last_seen or incident.window.end):
+        return Answer(mode="offline", topic="recovery", evidence_ids=[],
+                      answer="Recovery is unverified. Collect a new traffic batch after this incident.")
+    checkout = next((metric for metric in live.metrics if metric.service == "gateway"), None)
+    probes = [row.probe for row in live.health if row.probe]
+    healthy = [row.service for row in live.health if row.state == "healthy"]
+    questionable = [row for row in live.health if row.state != "healthy" or not row.probe]
+    ids = [probe.id for probe in probes]
+    if checkout:
+        ids.extend(checkout.evidence_ids)
+    if checkout and checkout.failures == 0 and healthy and not questionable:
+        message = (f"Recovery observed in the latest traffic batch. {checkout.count} checkout requests "
+                   f"succeeded and health checks passed for {', '.join(healthy)}.")
+    elif checkout and checkout.failures:
+        message = (f"Recovery is unverified. The latest batch still recorded "
+                   f"{checkout.failures} failed checkouts out of {checkout.count}.")
+    else:
+        message = "Recovery is unverified. The latest window has incomplete or degraded service measurements."
+    return Answer(mode="offline", topic="recovery", answer=message, evidence_ids=ids)
+
+
+def ask(incident: Incident, question: str, provider: ExplanationProvider | None = None,
+        *, live: Snapshot | None = None) -> Answer:
+    question_lower = question.casefold()
+    if any(term in question_lower for term in ("recover", "healthy again", "back to normal", "restored")):
+        return recovery(incident, live)
     first = leading(incident)
     first_anomaly = min(incident.anomalies, key=lambda item: item.timestamp)
     claims = confirmed(first) if first else []
@@ -130,6 +156,12 @@ def ask(incident: Incident, question: str, provider: ExplanationProvider | None 
     if not report:
         return Answer(mode="offline", answer="Run the investigation to answer questions about this incident.",
                       evidence_ids=[])
+    cause = (f"Probable cause · {first.service}. {first.cause}."
+             if first else "The evidence is insufficient to identify a probable cause.")
+    summary = f"Observed · {', '.join(incident.services)} showed anomalies. {cause}"
+    if failures:
+        summary += f" {describe_failure(*failures[0])}"
+    ids = [i for claim in claims for i in claim.evidence_ids]
     options = {
         "first": (f"The first anomaly evidence timestamp was {first_anomaly.timestamp.isoformat()}. "
                   f"{first_anomaly.service} showed {first_anomaly.type}.", first_anomaly.evidence_ids),
@@ -139,21 +171,22 @@ def ask(incident: Incident, question: str, provider: ExplanationProvider | None 
                         or "The investigation found no verified failed dependency calls.",
                         [i for call, _ in failures for i in call.evidence_ids]),
         "next": (" ".join(report.next_checks), [i for claim in claims for i in claim.evidence_ids]),
-        "evidence": (" ".join(report.evidence) or report.explanation,
-                     [i for claim in claims for i in claim.evidence_ids]),
-        "cause": (report.explanation, [i for claim in claims for i in claim.evidence_ids]),
+        "evidence": ("Verified observations · " + " ".join(report.evidence[:4]) if report.evidence else cause, ids),
+        "cause": (cause, ids),
+        "summary": (summary, ids or incident.evidence_ids),
     }
-    question_lower = question.casefold()
     if any(token in question_lower for token in ("first", "earliest", "when")):
         topic = "first"
     elif any(token in question_lower for token in ("propagat", "cascade", "upstream", "downstream")):
         topic = "propagation"
-    elif any(token in question_lower for token in ("affected", "impact", "which service")):
+    elif any(token in question_lower for token in ("affected", "impact", "which services")):
         topic = "affected"
     elif any(token in question_lower for token in ("next", "recommend", "mitigat", "check")):
         topic = "next"
     elif any(token in question_lower for token in ("evidence", "log", "proof", "support")):
         topic = "evidence"
+    elif any(token in question_lower for token in ("what happened", "summar", "overview")):
+        topic = "summary"
     else:
         topic = "cause"
         for candidate in incident.candidates:
@@ -163,7 +196,7 @@ def ask(incident: Incident, question: str, provider: ExplanationProvider | None 
             if calls:
                 messages = [describe_failure(call, outcome) for call, outcome in calls]
                 if first:
-                    messages.append(report.explanation)
+                    messages.append(cause)
                 ids = [i for claim, _ in calls for i in claim.evidence_ids]
                 ids.extend(i for claim in claims for i in claim.evidence_ids)
                 return Answer(mode="offline", answer=" ".join(messages),
@@ -177,9 +210,10 @@ def ask(incident: Incident, question: str, provider: ExplanationProvider | None 
         "first": "Time and type of earliest anomaly evidence", "affected": "Observed affected services and impact",
         "propagation": "Verified service calls involved in propagation", "next": "Recommended diagnostic checks",
         "evidence": "Verified supporting observations", "cause": "Leading hypothesis and uncertainty",
+        "summary": "Observed incident summary and probable cause",
     })
     answers = [options[key] for key in picked] if picked else [options[topic]]
-    return Answer(mode="openai" if picked else "offline",
+    return Answer(mode="openai" if picked else "offline", topic=topic,
                   answer=" ".join(message for message, _ in answers),
                   evidence_ids=list(dict.fromkeys(i for _, ids in answers for i in ids)))
 

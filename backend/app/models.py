@@ -111,6 +111,8 @@ class Edge(Model):
 class Graph(Model):
     nodes: list[Health]
     edges: list[Edge]
+    suspected_service: str | None = None
+    affected_services: list[str] = Field(default_factory=list)
 
 
 class Snapshot(Model):
@@ -252,6 +254,7 @@ class Answer(Model):
     mode: Literal["offline", "openai"]
     answer: str
     evidence_ids: list[str]
+    topic: str = "incident"
 
 
 class ReviewRequest(Model):
@@ -260,6 +263,7 @@ class ReviewRequest(Model):
 
 class TestbedStatus(Model):
     running: bool
+    starting: bool = False
     scenario: Scenario | None
     states: list[Health]
     ports: dict[str, int]
@@ -270,3 +274,4 @@ class TestbedStatus(Model):
 class BackendHealth(Model):
     service: Literal["AI Incident Commander"] = "AI Incident Commander"
     reasoning: Literal["offline", "openai enabled"]
+    state_key: str

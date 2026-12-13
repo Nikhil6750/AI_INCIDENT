@@ -27,6 +27,7 @@
     let chatPending = false;
     let online = false;
     let connectedOnce = false;
+    let connectionError = false;
     let lastJob = '';
     let lastRendered = '';
 
@@ -40,7 +41,6 @@
             button.title = id;
             button.addEventListener('click', () => {
                 send('evidence', { id });
-                byId('evidence')?.scrollIntoView({ behavior: 'instant', block: 'center' });
             });
             result.append(button);
         }
@@ -66,10 +66,10 @@
         return element;
     };
 
-    function graph(topology) {
+    function graph(topology, snapshot, incident) {
         const container = byId('graph');
         if (!container) return;
-        const { nodes, edges } = topology;
+        const { nodes, edges, suspected_service: suspect, affected_services: affected = [] } = topology;
         container.replaceChildren();
         byId('service-detail').textContent = '';
         if (!nodes.length) {
@@ -90,8 +90,8 @@
             layers.get(level).push(service);
         }
         const columns = [...layers.keys()].sort((a, b) => a - b);
-        const width = Math.max(440, columns.length * 123);
-        const height = Math.max(145, ...[...layers.values()].map(column => column.length * 49 + 20));
+        const width = Math.max(490, columns.length * 142);
+        const height = Math.max(95, ...[...layers.values()].map(column => column.length * 43 + 16));
         const chart = svg('svg', { viewBox: `0 0 ${width} ${height}`, role: 'group', 'aria-label': 'Observed service calls' });
         const definitions = svg('defs', {});
         const arrow = svg('marker', { id: 'arrow', viewBox: '0 0 10 10', refX: 9, refY: 5,
@@ -102,8 +102,29 @@
         const positions = new Map();
         columns.forEach((level, index) => layers.get(level).forEach((service, row, stack) => {
             const x = columns.length === 1 ? width / 2 : 62 + index * (width - 124) / (columns.length - 1);
-            positions.set(service.service, { x, y: height / 2 + (row - (stack.length - 1) / 2) * 49 });
+            positions.set(service.service, { x, y: height / 2 + (row - (stack.length - 1) / 2) * 43 });
         }));
+        const records = snapshot?.records ?? [];
+        const verified = new Set((incident?.candidates ?? []).flatMap(candidate =>
+            candidate.verification.filter(result => result.status === 'verified').flatMap(result => result.claim.evidence_ids)));
+        function inspect(title, facts, refsFor) {
+            const output = byId('service-detail');
+            output.replaceChildren(node('h3', title), node('p', facts));
+            const samples = [...new Set(refsFor)].slice(0, 10);
+            if (samples.length) output.append(node('p', `${samples.filter(id => verified.has(id)).length} cited samples verified`), refs(samples));
+        }
+        function interactive(element, name, action) {
+            element.setAttribute('tabindex', '0');
+            element.setAttribute('role', 'button');
+            element.setAttribute('aria-label', name);
+            element.addEventListener('click', action);
+            element.addEventListener('keydown', event => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    action();
+                }
+            });
+        }
         for (const edge of edges) {
             const from = positions.get(edge.source);
             const to = positions.get(edge.target);
@@ -113,44 +134,63 @@
             const x2 = to.x - (horizontal ? Math.sign(to.x - from.x) * 49 : 0);
             const y1 = from.y + (horizontal ? 0 : 16);
             const y2 = to.y - (horizontal ? 0 : 17);
-            const link = svg('line', { x1, y1, x2, y2,
-                'marker-end': 'url(#arrow)', class: edge.failures ? 'edge failed' : 'edge' });
-            link.append(svg('title', {}, `${edge.source} to ${edge.target} · ${edge.failures}/${edge.calls} failed`));
+            const relationship = `${edge.source} → ${edge.target}`;
+            const label = `${relationship} · ${edge.calls} calls · ${edge.failures} failed`;
+            const link = svg('g', { class: 'edge-control' });
+            link.append(svg('title', {}, label), svg('line', { x1, y1, x2, y2, class: 'edge-target' }),
+                svg('line', { x1, y1, x2, y2, 'marker-end': 'url(#arrow)',
+                    class: edge.failures ? 'edge affected' : 'edge' }));
+            interactive(link, label, () => {
+                const ids = new Set(edge.evidence_ids);
+                const spans = records.filter(record => ids.has(record.id));
+                const traceIds = new Set(spans.map(record => record.trace_id));
+                const related = records.filter(record => traceIds.has(record.trace_id) &&
+                    [edge.source, edge.target].includes(record.service) && record.kind === 'log' && record.level === 'error');
+                const durations = spans.map(record => record.duration_ms).filter(value => value !== null);
+                const timing = durations.length ? ` · up to ${number(Math.max(...durations))} ms` : '';
+                inspect(relationship, `${edge.calls} observed calls · ${edge.failures} failed${timing}`,
+                    [...edge.evidence_ids.filter(id => verified.has(id)), ...related.map(record => record.id), ...edge.evidence_ids]);
+            });
             chart.append(link);
         }
         for (const service of nodes) {
             const { x, y } = positions.get(service.service);
-            const group = svg('g', { class: `graph-node ${service.state}`, role: 'button', tabindex: 0,
-                'aria-label': `${service.service} ${service.state}` });
+            const state = service.service === suspect ? 'suspected'
+                : affected.includes(service.service) || ['degraded', 'critical'].includes(service.state) ? 'affected'
+                    : service.state === 'healthy' ? 'healthy' : 'unknown';
+            const label = `${service.service} · ${state === 'suspected' ? 'suspected cause' : state}`;
+            const group = svg('g', { class: `graph-node ${state}` });
+            group.append(svg('title', {}, label));
             group.append(svg('rect', { x: x - 48, y: y - 15, width: 96, height: 30, rx: 5 }));
             group.append(svg('circle', { cx: x - 36, cy: y, r: 4 }));
             group.append(svg('text', { x: x + 7, y: y + 4, 'text-anchor': 'middle' }, service.service));
-            const inspect = () => {
-                const output = byId('service-detail');
-                const connected = edges.filter(edge => edge.source === service.service || edge.target === service.service);
-                const relations = connected.map(edge => `${edge.source} → ${edge.target} (${edge.failures}/${edge.calls} failed)`);
-                output.textContent = `${service.service} · ${service.state}. ${relations.join(' · ')}`;
-                output.append(refs([...(service.probe ? [service.probe.id] : []),
-                    ...connected.flatMap(edge => edge.evidence_ids.slice(0, 2))]));
-            };
-            group.addEventListener('click', inspect);
-            group.addEventListener('keydown', event => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    inspect();
-                }
+            interactive(group, label, () => {
+                const metric = snapshot?.metrics.find(row => row.service === service.service);
+                const serviceRows = records.filter(record => record.service === service.service);
+                const timing = metric ? ` · ${metric.count} requests · ${number(metric.p95_ms)} ms p95 · ${number(metric.error_rate * 100)}% errors` : '';
+                inspect(label, `Observed health · ${service.state}${timing}`, [
+                    ...serviceRows.filter(record => verified.has(record.id)).map(record => record.id),
+                    ...(service.probe ? [service.probe.id] : []),
+                    ...serviceRows.filter(record => record.kind === 'log' && record.level === 'error').map(record => record.id),
+                    ...(metric?.evidence_ids ?? []),
+                ]);
             });
             chart.append(group);
         }
         container.append(chart);
         const legend = node('div');
         legend.className = 'legend';
-        for (const state of ['healthy', 'degraded', 'critical', 'unknown']) {
-            const item = node('span', state);
+        for (const [state, text] of [['healthy', 'Healthy'], ['suspected', 'Suspected cause'],
+            ['affected', 'Affected'], ['unknown', 'Unknown']]) {
+            const item = node('span', text);
             item.className = `health ${state}`;
             legend.append(item);
         }
         container.append(legend);
+        const hint = node('p', incident ? 'Incident window · Select a service or arrow to inspect evidence.'
+            : 'Live testbed window · Select a service or arrow to inspect evidence.');
+        hint.className = 'hint';
+        container.append(hint);
     }
 
     function metricChart(series, metric, percent, scaleMax) {
@@ -233,7 +273,7 @@
         for (const candidate of incident.candidates) {
             const card = details(`${candidate.service} · score ${candidate.score} · ${candidate.cause}`);
             card.className = 'candidate';
-            card.open = candidate === incident.candidates[0];
+            card.open = false;
             sectionList(card, 'Ranking factors', candidate.reasons);
             sectionList(card, 'Missing or competing evidence', candidate.gaps);
             for (const item of candidate.verification) {
@@ -313,24 +353,29 @@
             if (byId(id)) byId(id).disabled = !enabled;
         }
         byId('connect').hidden = online;
+        if (byId('locate')) byId('locate').hidden = online;
     }
 
     function status(value) {
         data = value;
         online = true;
         connectedOnce = true;
+        if (connectionError) showError('');
+        connectionError = false;
         const { health, testbed, incidents, job, selected: selection } = value;
         byId('connection').textContent = `Local backend connected · ${health.reasoning}`;
         if (selection !== selected) {
             selected = selection;
+            chatPending = false;
             if (byId('answer')) byId('answer').replaceChildren();
             if (byId('evidence')) byId('evidence').textContent = 'Select an evidence reference.';
+            if (byId('evidence-panel')) byId('evidence-panel').hidden = true;
         }
         const incident = incidents.find(item => item.id === selected);
         const incidentSelect = byId('incident');
         const incidentKey = incidents.map(item => `${item.id}-${item.status}`).join();
         if (incidentSelect.dataset.key !== incidentKey) {
-            incidentSelect.replaceChildren(node('option', 'Latest testbed window'));
+            incidentSelect.replaceChildren(node('option', 'Live testbed'));
             incidentSelect.firstChild.value = '';
             for (const item of incidents) {
                 const option = node('option', `${time(item.detected_at)} · ${item.services.join(', ')} · ${item.status}`);
@@ -344,21 +389,28 @@
             ? `${incident.severity} · ${incident.status} · ${incident.services.join(', ')}`
             : 'Showing current testbed telemetry.';
         const healthy = testbed.states.filter(service => service.state === 'healthy').length;
-        const unhealthy = testbed.states.filter(service => ['critical', 'degraded'].includes(service.state)).length;
-        const investigated = incidents.filter(item => item.report).sort((a, b) =>
-            (b.investigated_at ?? b.detected_at).localeCompare(a.investigated_at ?? a.detected_at))[0];
+        const unhealthy = testbed.states.some(service => ['critical', 'degraded'].includes(service.state));
         const overview = byId('overview');
         overview.replaceChildren();
         for (const [label, count] of [
-            ['Testbed', testbed.running ? 'Running' : 'Stopped'],
-            ['Services', testbed.states.length], ['Healthy', healthy], ['Unhealthy', unhealthy],
-            ['Active incidents', incidents.filter(item => item.status !== 'closed').length],
-            ['Last investigation', investigated ? time(investigated.investigated_at ?? investigated.detected_at) : 'None'],
+            ['System health', testbed.starting ? 'Starting' : !testbed.running ? 'Stopped' : unhealthy ? 'Affected'
+                : healthy === testbed.states.length ? 'Healthy' : 'Measuring'],
+            ['Services healthy', `${healthy} / ${testbed.states.length}`],
+            ['Incidents', incidents.length],
         ]) {
             const item = node('div');
             item.append(node('span', label), node('strong', String(count)));
             overview.append(item);
         }
+        const services = node('div');
+        services.className = 'service-strip';
+        for (const service of testbed.states) {
+            const item = node('span', `${service.service}`);
+            item.className = `health ${service.state}`;
+            item.title = `${service.service} · ${service.state}`;
+            services.append(item);
+        }
+        overview.append(services);
         byId('scenario-status').textContent = testbed.issue || (testbed.scenario
             ? `Active scenario: ${Array.from(byId('scenario').options).find(option => option.value === testbed.scenario)?.textContent} · ${testbed.baseline_windows} training windows`
             : 'Start the testbed to train the normal-operation baseline.');
@@ -385,7 +437,7 @@
             } else {
                 byId('findings').replaceChildren();
             }
-            graph(value.graph);
+            graph(value.graph, value.telemetry, incident);
             metrics(value.telemetry);
             report(incident);
             telemetry(value.telemetry, incident, value.changes);
@@ -414,6 +466,7 @@
         byId('connection').textContent = 'Connecting to local backend…';
         send('connect');
     });
+    byId('locate')?.addEventListener('click', () => send('locate'));
     byId('dashboard')?.addEventListener('click', () => send('dashboard'));
     byId('run').addEventListener('click', () => perform('scenario', { scenario: byId('scenario').value }));
     byId('incident').addEventListener('change', event => send('select', { id: event.target.value || null }));
@@ -426,7 +479,11 @@
         const question = byId('question').value.trim();
         if (!selected || !question) return;
         chatPending = true;
-        byId('answer').textContent = 'Checking incident evidence…';
+        const turn = node('div');
+        turn.className = 'chat-turn';
+        turn.append(node('p', question), node('p', 'Checking incident evidence…'));
+        byId('answer').append(turn);
+        byId('question').value = '';
         setButtons();
         send('ask', { id: selected, question });
     });
@@ -438,6 +495,8 @@
             case 'disconnected':
                 online = false;
                 busy = false;
+                connectionError = true;
+                chatPending = false;
                 byId('connection').textContent = 'Backend disconnected';
                 showError(value.message);
                 setButtons();
@@ -446,16 +505,22 @@
                 busy = false;
                 if (chatPending) {
                     chatPending = false;
-                    byId('answer').textContent = 'Could not answer the question.';
+                    const pending = byId('answer')?.lastElementChild?.lastElementChild;
+                    if (pending) pending.textContent = 'Could not answer the question.';
                 }
                 showError(value.message);
                 setButtons();
                 break;
             case 'answer': {
+                if (value.incidentId && value.incidentId !== selected) break;
                 chatPending = false;
                 const mode = value.mode === 'openai' ? 'OpenAI-selected answer' : 'Offline answer';
-                byId('answer').replaceChildren(node('h3', mode), node('p', value.answer), refs(value.evidence_ids));
-                byId('answer').scrollIntoView({ behavior: 'instant', block: 'nearest' });
+                const transcript = byId('answer');
+                const turn = transcript.lastElementChild ?? node('div');
+                turn.lastElementChild?.remove();
+                turn.append(node('h3', mode), node('p', value.answer), refs(value.evidence_ids));
+                if (!turn.parentElement) transcript.append(turn);
+                turn.scrollIntoView?.({ behavior: 'instant', block: 'nearest' });
                 setButtons();
                 break;
             }
@@ -466,6 +531,11 @@
                     if (field !== null && field !== undefined) detail.append(node('dt', key.replaceAll('_', ' ')), node('dd', String(field)));
                 }
                 byId('evidence').replaceChildren(detail);
+                const panel = byId('evidence-panel');
+                if (panel) {
+                    panel.hidden = false;
+                    panel.scrollIntoView({ behavior: 'instant', block: 'center' });
+                }
                 break;
             }
         }

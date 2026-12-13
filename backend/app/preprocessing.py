@@ -1,7 +1,7 @@
 from collections import defaultdict
 from datetime import timedelta
+from statistics import quantiles
 
-import pandas as pd
 from pydantic import ValidationError
 
 from .models import Evidence, Health, Metric, Snapshot, Window
@@ -15,12 +15,13 @@ def aggregate(records: list[Evidence], window: Window) -> list[Metric]:
     metrics = []
     elapsed = max((window.end - window.start).total_seconds(), 0.001)
     for service, spans in sorted(grouped.items()):
-        values = pd.Series([span.duration_ms for span in spans], dtype="float64")
+        values = [span.duration_ms for span in spans]
+        p95 = quantiles(values, n=20, method="inclusive")[-1] if len(values) > 1 else values[0]
         failures = sum(span.outcome != "ok" for span in spans)
         metrics.append(Metric(
             service=service, window=window, count=len(spans), failures=failures,
             request_rate=len(spans) / elapsed, error_rate=failures / len(spans),
-            p95_ms=float(values.quantile(0.95)), evidence_ids=[span.id for span in spans],
+            p95_ms=p95, evidence_ids=[span.id for span in spans],
         ))
     return metrics
 
@@ -69,7 +70,7 @@ def prepare(raw: list[dict], window: Window, expected: tuple[str, ...] = ()) -> 
             state = "critical"
         elif metric and metric.error_rate >= 0.5:
             state = "critical"
-        elif metric and (metric.error_rate or metric.p95_ms >= 250):
+        elif metric and metric.error_rate:
             state = "degraded"
         elif probe or metric:
             state = "healthy"

@@ -13,12 +13,12 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body {
-    margin: 0 auto; padding: 22px; max-width: 1360px; color: var(--vscode-foreground);
+    margin: 0 auto; padding: 18px clamp(12px, 2vw, 26px); max-width: 1140px; color: var(--vscode-foreground);
     background: var(--vscode-editor-background); font: var(--vscode-font-size, 13px)/1.45 var(--vscode-font-family, system-ui);
 }
 body.sidebar { padding: 12px; background: var(--surface); }
 h1, h2, h3, p { margin: 0; }
-h1 { font-size: 1.65rem; font-weight: 640; letter-spacing: -.025em; }
+h1 { font-size: 1.45rem; font-weight: 640; letter-spacing: -.02em; }
 .sidebar h1 { font-size: 1.2rem; }
 h2 { font-size: 1rem; margin-bottom: 12px; font-weight: 650; }
 h3 { font-size: .86rem; margin: 10px 0 4px; }
@@ -27,14 +27,18 @@ p { margin: 5px 0; }
 #connection, #scenario-status, #incident-status, #job { color: var(--quiet); }
 #error { background: var(--vscode-inputValidation-errorBackground); color: var(--bad); border: 1px solid var(--bad); padding: 8px 10px; margin-bottom: 12px; overflow-wrap: anywhere; }
 main { display: grid; gap: 12px; }
-.grid { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .panel, .stats { border: 1px solid var(--border); border-radius: 6px; }
-.panel { padding: 13px; min-width: 0; }
-.dashboard .panel { background: var(--surface); }
+.panel { padding: 10px 13px; min-width: 0; }
+.dashboard .topology { background: var(--surface); }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); padding: 8px 12px; gap: 8px; }
 .stats div { display: grid; gap: 2px; }
 .stats span { color: var(--quiet); font-size: .76rem; }
 .stats strong { font-weight: 630; }
+.stats .service-strip { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 11px; border-top: 1px solid var(--border); padding-top: 6px; }
+.service-strip span { color: var(--quiet); white-space: nowrap; }
+.service-strip span::before { content: '●'; margin-inline-end: 4px; color: var(--dot, var(--quiet)); }
+.service-strip .healthy { --dot: var(--ok); }
+.service-strip .degraded, .service-strip .critical { --dot: var(--accent3); }
 button, select, input { font: inherit; }
 button { background: var(--vscode-button-background, #0e639c); color: var(--vscode-button-foreground, white); border: 1px solid transparent; border-radius: 4px; padding: 5px 9px; cursor: pointer; }
 button:hover { background: var(--vscode-button-hoverBackground, #1177bb); }
@@ -46,10 +50,13 @@ label { color: var(--quiet); display: grid; gap: 3px; }
 .dashboard label { width: fit-content; min-width: min(100%, 190px); }
 .controls, .actions, .refs, .legend { display: flex; align-items: end; flex-wrap: wrap; gap: 6px; }
 .controls button, .actions button { min-height: 28px; }
-#dashboard { margin-top: 8px; }
+#dashboard { margin-top: 6px; }
 #question { flex: 1; min-width: 180px; }
 .sidebar .scenario-label { width: 100%; }
-.sidebar .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sidebar .stats { grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); }
+.sidebar .panel { padding: 9px; }
+.sidebar .selection .actions { align-items: stretch; }
+.sidebar .selection label { width: 100%; }
 .stages { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(188px, 1fr)); gap: 5px; padding: 0; margin: 6px 0; }
 .stages li { display: flex; justify-content: space-between; gap: 4px; align-items: center; border: 1px solid var(--border); border-radius: 4px; padding: 5px 7px; }
 .pill { display: inline-block; border-radius: 12px; padding: 1px 6px; border: 1px solid currentColor; font-size: .71rem; color: var(--quiet); }
@@ -57,11 +64,22 @@ label { color: var(--quiet); display: grid; gap: 3px; }
 .running { color: var(--info); }
 .degraded { color: var(--warn); }
 .failed, .critical { color: var(--bad); }
+.affected { color: var(--accent3); }
+.suspected { color: var(--bad); }
 .unknown { color: var(--quiet); }
 details { border-top: 1px solid var(--border); margin-top: 6px; padding: 7px 0; }
 summary { cursor: pointer; font-weight: 580; }
 .candidate { margin-top: 12px; }
 .observation { border-left: 2px solid var(--border); padding: 4px 8px; margin: 6px 0; }
+.diagnostics summary, .hint { color: var(--quiet); }
+.operation { margin: -3px 0; }
+.operation > p { margin: 0 0 3px; }
+.operation > details { margin: 0; padding: 1px 0; border: 0; }
+.chat-turn { margin: 5px 0 10px; border-left: 2px solid var(--border); padding: 2px 9px; }
+.chat-turn > p:first-child { font-weight: 620; }
+#answer:empty { display: none; }
+#service-detail:empty { display: none; }
+#service-detail { margin-top: 8px; padding-top: 2px; border-top: 1px solid var(--border); }
 .refs button { font-family: var(--vscode-editor-font-family, monospace); font-size: .73rem; padding: 2px 5px; }
 ul { margin: 4px 0 8px; padding-left: 20px; }
 dl { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 4px 10px; }
@@ -69,11 +87,16 @@ dt { color: var(--quiet); }
 dd { margin: 0; overflow-wrap: anywhere; font-family: var(--vscode-editor-font-family, monospace); }
 svg { width: 100%; display: block; overflow: visible; color: var(--quiet); }
 svg text { fill: var(--vscode-foreground); font-size: 11px; }
+.topology svg { max-width: 870px; min-height: 65px; margin: 0 auto; }
+#metrics svg { max-width: 570px; }
 .graph-node { cursor: pointer; }
 .graph-node rect { stroke: currentColor; fill: var(--surface); }
 .graph-node circle, .arrow { fill: currentColor; }
 .edge, .axis { stroke: var(--quiet); fill: none; }
-.edge.failed { stroke: var(--bad); }
+.edge.affected { stroke: var(--accent3); stroke-width: 1.6; }
+.edge-control { cursor: pointer; }
+.edge-target { stroke: transparent; stroke-width: 15; }
+.edge-control:focus-visible .edge, .edge-control:hover .edge { stroke: var(--info); stroke-width: 2.6; }
 .graph-node:focus-visible rect { stroke-width: 3; }
 .legend { margin-top: 8px; gap: 7px 12px; }
 .legend span { font-size: .75rem; }
@@ -86,4 +109,4 @@ svg text { fill: var(--vscode-foreground); font-size: 11px; }
 .s3 { color: var(--accent3); }
 .s4 { color: var(--bad); }
 :focus-visible { outline: 1px solid var(--vscode-focusBorder, #4daafc); outline-offset: 2px; }
-@media (max-width: 850px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 450px) { #question { min-width: 100px; } .dashboard label { width: 100%; } }

@@ -29,11 +29,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 
 The script creates `.venv`, installs Python and Node dependencies, compiles the extension and prepares `.local`. Initial dependency installation needs internet access. The testbed, analysis, dashboard and chatbot can then run offline.
 
-## Open the application
+## Install in regular VS Code
 
-1. Open the repository folder in VS Code and press **F5**. Select **AI Incident Commander** if prompted.
-2. In the **Extension Development Host**, click **AI Incident Commander** in the Activity Bar. The sidebar starts the local backend or connects to an instance already running.
-3. Click **Open investigation dashboard** for the editor-area view. The Command Palette also offers **AI Incident Commander: Open Investigation Dashboard**.
+Build the package on the target computer, or copy a built VSIX there after setting up a matching checkout.
+
+```powershell
+npm.cmd --prefix extension run package
+code --profile Default --install-extension .local/ai-incident-commander-0.2.1.vsix
+```
+
+If `code` is unavailable on PATH, use **Extensions: Install from VSIX…** from the Command Palette in the intended VS Code profile. For a named profile via the CLI, add `--profile "Profile name"`. The extension ID is `nikhil6750.ai-incident-commander`. The VSIX contains the interface. The prepared repository supplies Python, the backend and the testbed.
+
+1. Open the prepared repository in regular desktop VS Code. Click **AI Incident Commander** in the left Activity Bar. If the icon is hidden, check the Activity Bar context menu.
+2. Click **Open investigation dashboard**. Opening the sidebar or dashboard starts the backend. The extension remembers the checkout for other windows in the profile.
+3. If opened before the checkout has been discovered, click **Locate project** and select the repository folder. The **Project Path** user setting also accepts an absolute path.
+
+For extension development, compile with `npm.cmd --prefix extension run compile` and press **F5** with the repository open. This opens the separate Extension Development Host. The regular installed extension opens directly from its Activity Bar icon.
 
 For a separately launched backend, run the **Start Incident Commander backend** task or the following PowerShell command.
 
@@ -41,23 +52,23 @@ For a separately launched backend, run the **Start Incident Commander backend** 
 .\.venv\Scripts\python.exe -m backend.app.main
 ```
 
-The default backend address is `127.0.0.1:8765`. The five service ports are `8810–8814`. If a port is occupied, update the VS Code settings **Backend Port** and **Testbed Base Port**, reload the extension host and use matching CLI flags if starting manually. If installing a VSIX, open the repository folder or set **Project Path** to the checkout.
+The default backend address is `127.0.0.1:8765`. The five service ports are `8810–8814`. If a port is occupied, update **Backend Port** or **Testbed Base Port** and reconnect. Use matching CLI flags if starting manually.
 
 ## Demonstrate a failure
 
 1. Click **Start testbed**. The backend starts five processes, trains on eight normal windows and runs a held-out normal batch.
 2. Select **Payment database connectivity failure** and click **Run scenario**. Requests fail as SQLite attempts to open an unavailable ledger.
-3. Follow the investigation stages. Open the root-cause report, inspect the verified database error and select a dependency edge's evidence through its service node.
+3. Follow the investigation stages. Open the root-cause investigation to inspect the verified database error. Select the Payment → Database arrow or a service node to inspect cited evidence.
 4. Ask **Why did Payment Service fail?** in **Ask Incident Commander**, then click **Export Markdown**. The report opens in VS Code and is saved under `.local/reports`.
-5. Click **Restore normal traffic** and check that all five services are healthy. The incident remains in history. Click **Stop testbed** when finished.
+5. Click **Restore normal traffic** and check that all five services are healthy. Reopen the historical incident and ask **Has the system recovered?** to see citations from the latest live batch. Click **Stop** when finished.
 
 [Presenter walkthrough](docs/DEMO_GUIDE.md)
 
 ## Included functionality
 
-- FastAPI and Uvicorn run the control API and the Gateway, Order, Payment, Inventory and SQLite Database services.
+- FastAPI and Uvicorn run the control API. Five lightweight Python HTTP workers run Gateway, Order, Payment, Inventory and SQLite Database in separate processes.
 - HTTPX sends real requests and health probes. Local instrumentation captures structured logs, spans, request timing and operational changes in raw SQLite storage.
-- Pydantic, Pandas and NumPy validate and aggregate telemetry. Scikit-learn Isolation Forest and deterministic checks detect abnormal windows.
+- Pydantic validates telemetry, and Python computes counts, rates and inclusive p95 durations. NumPy and scikit-learn Isolation Forest support anomaly detection alongside deterministic checks.
 - NetworkX builds a directed graph from outgoing spans. The investigation manager selects bounded tools and stores their execution history.
 - The evidence verifier checks the claim's subject, time, observed value and graph relationship. The deterministic explanation and offline chatbot use verified findings.
 - The TypeScript extension renders native-themed webviews, controls the testbed and exports reports.

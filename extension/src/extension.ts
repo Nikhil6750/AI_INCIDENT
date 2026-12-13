@@ -1,26 +1,20 @@
 import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 
-import { Backend } from './backend';
+import { Backend, BackendUnavailable } from './backend';
 import { Message, parse, scenarios } from './messages';
+import { locateProject, projectPath } from './project';
 
 const sidebarId = 'incidentCommander.sidebar';
 const openCommand = 'incidentCommander.open';
 const connectCommand = 'incidentCommander.connect';
+const locateCommand = 'incidentCommander.locate';
 type Incident = { id: string; severity: string; status: string };
 type Job = { id: string; state: string; incident_ids: string[]; detail: string };
-
-function projectRoot(context: vscode.ExtensionContext): string {
-    const configured = vscode.workspace.getConfiguration('incidentCommander').get<string>('projectPath');
-    if (configured) return configured;
-    const candidates = [path.dirname(context.extensionPath),
-        ...((vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath))];
-    return candidates.find(candidate => existsSync(path.join(candidate, 'backend', 'app', 'main.py')))
-        ?? candidates[candidates.length - 1];
-}
+type Post = (value: unknown) => void | Thenable<boolean>;
+type ChooseFolder = () => Thenable<readonly vscode.Uri[] | undefined>;
 
 function html(webview: vscode.Webview, media: vscode.Uri, sidebar: boolean) {
     const nonce = randomBytes(16).toString('hex');
@@ -32,54 +26,86 @@ function html(webview: vscode.Webview, media: vscode.Uri, sidebar: boolean) {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
 <link rel="stylesheet" href="${asset('style.css')}"><title>AI Incident Commander</title></head>
 <body class="${sidebar ? 'sidebar' : 'dashboard'}">
-<header class="masthead"><div><h1>${sidebar ? 'Testbed controls' : 'Incident dashboard'}</h1>
+<header class="masthead"><div><h1>${sidebar ? 'Incident Commander' : 'Investigation'}</h1>
 <p id="connection" role="status">Connecting to local backend…</p></div>
-<button id="connect" class="secondary" hidden>Reconnect</button></header>
+<div class="actions"><button id="locate" class="secondary" hidden>Locate project</button>
+<button id="connect" class="secondary" hidden>Reconnect</button></div></header>
 <div id="error" role="alert" hidden></div>
 <main>
 <section aria-label="Overview" id="overview" class="stats"></section>
-<section class="panel" aria-labelledby="control-title"><h2 id="control-title">Simulation control</h2>
-<div class="controls"><button id="start">Start testbed</button><button id="stop" class="secondary">Stop testbed</button>
+<section class="panel controls-panel" aria-labelledby="control-title"><h2 id="control-title">Testbed</h2>
+<div class="controls"><button id="start">Start testbed</button>
 <label class="scenario-label">Scenario<select id="scenario">${selections}</select></label>
-<button id="run">Run scenario</button><button id="restore" class="secondary">Restore normal traffic</button></div>
+<button id="run">Run scenario</button><button id="restore" class="secondary">Restore normal traffic</button><button id="stop" class="secondary">Stop</button></div>
 <p id="scenario-status"></p>${sidebar ? '<button id="dashboard">Open investigation dashboard</button>' : ''}</section>
-<section class="panel" aria-labelledby="history-title"><h2 id="history-title">Incident history</h2>
-<label>Window<select id="incident"><option value="">Latest testbed window</option></select></label>
+<section class="panel selection" aria-labelledby="history-title"><h2 id="history-title">Incidents</h2>
+<div class="actions"><label>Evidence window<select id="incident"><option value="">Live testbed</option></select></label>
+<button id="investigate" class="secondary">Run investigation</button><button id="report" class="secondary">Export Markdown</button></div>
 <p id="incident-status"></p>
-<div class="actions"><button id="investigate">Investigate</button><button id="review" class="secondary">Mark reviewed</button><button id="close" class="secondary">Close incident</button><button id="report" class="secondary">Export Markdown</button></div></section>
-<section class="panel" aria-labelledby="progress-title"><h2 id="progress-title">Investigation progress</h2>
-<p id="job" role="status"></p><ol id="stages" class="stages"></ol><div id="findings"></div></section>
+<details class="diagnostics"><summary>Incident actions</summary><div class="actions"><button id="review" class="secondary">Mark reviewed</button>
+<button id="close" class="secondary">Close incident</button></div></details></section>
+<div class="operation"><p id="job" role="status"></p><details class="diagnostics"><summary>Investigation stages</summary>
+<ol id="stages" class="stages"></ol><div id="findings"></div></details></div>
 ${sidebar ? '' : `
-<div class="grid">
-<section class="panel" aria-labelledby="graph-title"><h2 id="graph-title">Service dependency graph</h2><div id="graph"></div><p id="service-detail"></p></section>
-<section class="panel" aria-labelledby="metrics-title"><h2 id="metrics-title">Request metrics</h2><div id="metrics"></div></section>
-</div>
-<section class="panel" aria-labelledby="rca-title"><h2 id="rca-title">Root-cause report</h2><div id="root-cause"></div></section>
-<section class="panel" aria-labelledby="telemetry-title"><h2 id="telemetry-title">Anomalies and telemetry</h2><div id="telemetry"></div></section>
-<section class="panel" aria-labelledby="evidence-title"><h2 id="evidence-title">Evidence inspector</h2><div id="evidence">Select an evidence reference.</div></section>
+<section class="panel topology" aria-labelledby="graph-title"><h2 id="graph-title">Service dependencies</h2><div id="graph"></div><div id="service-detail" aria-live="polite"></div></section>
+<section class="panel" aria-labelledby="rca-title"><h2 id="rca-title">Root-cause investigation</h2><div id="root-cause"></div></section>
 <section class="panel" aria-labelledby="chat-title"><h2 id="chat-title">Ask Incident Commander</h2>
+<div id="answer" role="log" aria-live="polite"></div>
 <form id="chat"><label for="question">Question about the selected incident</label><div class="actions">
-<input id="question" maxlength="500" placeholder="How did the failure propagate?" required>
-<button id="ask">Ask</button></div></form><div id="answer" role="status"></div></section>`}
+<input id="question" maxlength="500" placeholder="Why did Payment Service fail?" required>
+<button id="ask">Ask</button></div></form></section>
+<details class="panel diagnostics"><summary>Request metrics and telemetry</summary><div id="metrics"></div><div id="telemetry"></div></details>
+<section id="evidence-panel" class="panel" aria-labelledby="evidence-title" hidden><h2 id="evidence-title">Evidence inspector</h2><div id="evidence"></div></section>`}
 </main><script nonce="${nonce}" src="${asset('main.js')}"></script></body></html>`;
 }
 
 export function activate(context: vscode.ExtensionContext) {
-    const configuration = vscode.workspace.getConfiguration('incidentCommander');
-    const backend = new Backend({ root: projectRoot(context),
-        port: configuration.get('backendPort', 8765), basePort: configuration.get('testbedBasePort', 8810) });
+    let backend: Backend | undefined;
+    const projectKey = 'backendProjectPath';
     const media = vscode.Uri.joinPath(context.extensionUri, 'media');
-    const views = new Set<vscode.Webview>();
+    const views = new Set<Post>();
     let panel: vscode.WebviewPanel | undefined;
     let selected: string | null = null;
-    let followedJob: string | undefined;
+    let followedJob: { id: string; live: boolean } | undefined;
     let previousJob: string | undefined;
     let refreshInProgress = false;
     let refreshAgain = false;
     let revision = 0;
+    let wasConnected = false;
+    let restartAttempted = false;
+
+    async function localBackend(): Promise<Backend> {
+        const configuration = vscode.workspace.getConfiguration('incidentCommander');
+        const configured = configuration.get<string>('projectPath')?.trim();
+        const root = configured ? projectPath(configured) : locateProject([
+            ...(vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file')
+                .map(folder => folder.uri.fsPath),
+            path.dirname(context.extensionPath), context.globalState.get<string>(projectKey),
+        ]);
+        if (!root) throw new Error(configured
+            ? 'The configured Project Path is invalid. Use Locate project to select the prepared repository.'
+            : 'Locate the prepared AI Incident Commander repository to start the backend.');
+        const port = configuration.get('backendPort', 8765);
+        const basePort = configuration.get('testbedBasePort', 8810);
+        if (!backend || path.relative(backend.options.root, root) !== '' ||
+            backend.options.port !== port || backend.options.basePort !== basePort) {
+            backend?.dispose();
+            const dataDir = context.extensionMode === vscode.ExtensionMode.Test
+                ? path.join(context.globalStorageUri.fsPath, 'backend') : undefined;
+            backend = new Backend({ root, port, basePort, dataDir });
+            selected = null;
+            previousJob = undefined;
+            followedJob = undefined;
+            wasConnected = false;
+            restartAttempted = false;
+        }
+        const remembered = context.globalState.get<string>(projectKey);
+        if (!remembered || path.relative(remembered, root) !== '') await context.globalState.update(projectKey, root);
+        return backend;
+    }
 
     async function broadcast(value: unknown) {
-        await Promise.allSettled([...views].map(view => view.postMessage(value)));
+        await Promise.allSettled([...views].map(post => post(value)));
     }
 
     async function refresh() {
@@ -90,26 +116,38 @@ export function activate(context: vscode.ExtensionContext) {
         refreshInProgress = true;
         const currentRevision = revision;
         try {
-            const health = await backend.health();
+            const client = await localBackend();
+            let health;
+            try {
+                health = await client.health();
+            } catch (error) {
+                if (!(error instanceof BackendUnavailable) || !wasConnected || restartAttempted) throw error;
+                restartAttempted = true;
+                health = await client.ensure();
+            }
+            wasConnected = true;
+            restartAttempted = false;
             const [testbed, incidents, job] = await Promise.all([
-                backend.request<unknown>('/testbed'),
-                backend.request<Incident[]>('/incidents'),
-                backend.request<Job | null>('/jobs/latest'),
+                client.request<unknown>('/testbed'),
+                client.request<Incident[]>('/incidents'),
+                client.request<Job | null>('/jobs/latest'),
             ]);
             if (currentRevision !== revision) return;
-            if (job?.state === 'completed' && job.id !== previousJob) {
-                if (job.id === followedJob || selected === null) {
-                    selected = job.incident_ids[0] ?? null;
-                }
+            if (job?.state === 'completed' && job.id === followedJob?.id) {
+                selected = followedJob.live ? null : job.incident_ids[0] ?? null;
+                followedJob = undefined;
+                previousJob = job.id;
+            } else if (job?.state === 'completed' && job.id !== previousJob) {
+                if (selected === null) selected = job.incident_ids[0] ?? null;
                 previousJob = job.id;
             }
             if (selected && !incidents.some(incident => incident.id === selected)) selected = null;
             const selection = selected;
             const suffix = selection ? `?incident_id=${selection}` : '';
             const [graph, telemetry, changes] = await Promise.all([
-                backend.request<unknown>(`/graph${suffix}`),
-                backend.request<unknown>(`/telemetry${suffix}`, { optional: true }),
-                selection ? Promise.resolve([]) : backend.request<unknown>('/telemetry/changes'),
+                client.request<unknown>(`/graph${suffix}`),
+                client.request<unknown>(`/telemetry${suffix}`, { optional: true }),
+                selection ? Promise.resolve([]) : client.request<unknown>('/telemetry/changes'),
             ]);
             if (currentRevision === revision) {
                 await broadcast({ type: 'state', health, testbed, incidents, job, selected: selection, graph, telemetry, changes });
@@ -126,18 +164,33 @@ export function activate(context: vscode.ExtensionContext) {
     }
 
     async function connect() {
-        await backend.ensure();
+        await (await localBackend()).ensure();
+        restartAttempted = false;
         await refresh();
     }
 
-    async function handle(message: Message, view: vscode.Webview) {
-        const post = (value: unknown) => view.postMessage(value);
+    async function chooseProject(chooseFolder: ChooseFolder = () => vscode.window.showOpenDialog({
+            canSelectFolders: true, canSelectFiles: false, canSelectMany: false, openLabel: 'Use project',
+        })) {
+        const folders = await chooseFolder();
+        if (!folders?.length) return;
+        const root = projectPath(folders[0].fsPath);
+        if (!root) throw new Error('Select the AI Incident Commander folder containing backend, testbed and requirements.txt.');
+        const configuration = vscode.workspace.getConfiguration('incidentCommander');
+        await configuration.update('projectPath', root, vscode.ConfigurationTarget.Global);
+        await connect();
+    }
+
+    async function handle(message: Message, post: Post, chooseFolder?: ChooseFolder) {
         switch (message.type) {
             case 'ready': case 'connect':
                 await connect();
                 return;
             case 'refresh':
                 await refresh();
+                return;
+            case 'locate':
+                await chooseProject(chooseFolder);
                 return;
             case 'dashboard':
                 await vscode.commands.executeCommand(openCommand);
@@ -148,11 +201,12 @@ export function activate(context: vscode.ExtensionContext) {
                 await refresh();
                 return;
             case 'evidence':
-                await post({ type: 'evidence', record: await backend.request(`/evidence/${message.id}`) });
+                await post({ type: 'evidence', record: await (await localBackend()).request(`/evidence/${message.id}`) });
                 return;
             case 'report': {
-                const report = await backend.request<string>(`/incidents/${message.id}/report`);
-                const directory = path.join(backend.dataDir, 'reports');
+                const client = await localBackend();
+                const report = await client.request<string>(`/incidents/${message.id}/report`);
+                const directory = path.join(client.dataDir, 'reports');
                 await mkdir(directory, { recursive: true });
                 const file = path.join(directory, `incident-${message.id}.md`);
                 await writeFile(file, report, 'utf8');
@@ -161,44 +215,50 @@ export function activate(context: vscode.ExtensionContext) {
                 return;
             }
             case 'ask':
-                await post({ type: 'answer', ...await backend.request<object>(`/incidents/${message.id}/ask`, {
+                await post({ type: 'answer', incidentId: message.id, ...await (await localBackend()).request<object>(`/incidents/${message.id}/ask`, {
                     method: 'POST', body: { question: message.question }, timeout: 13000,
                 }) });
                 return;
             case 'review':
-                await backend.request(`/incidents/${message.id}`, { method: 'PATCH', body: { status: message.status } });
+                await (await localBackend()).request(`/incidents/${message.id}`, { method: 'PATCH', body: { status: message.status } });
                 await refresh();
                 return;
             default: {
                 const route = message.type === 'investigate' ? `/incidents/${message.id}/investigate`
                     : `/testbed/${message.type === 'scenario' ? 'scenarios' : message.type}`;
-                const job = await backend.request<Job>(route, {
+                const job = await (await localBackend()).request<Job>(route, {
                     method: 'POST', body: message.type === 'scenario' ? { scenario: message.scenario } : undefined,
                 });
-                followedJob = job.id;
+                followedJob = { id: job.id, live: ['restore', 'stop', 'start'].includes(message.type) };
                 await refresh();
             }
         }
     }
 
+    async function dispatch(raw: unknown, post: Post, chooseFolder?: ChooseFolder) {
+        const message = parse(raw);
+        if (!message) return;
+        try {
+            await handle(message, post, chooseFolder);
+        } catch (error) {
+            await post({
+                type: message.type === 'connect' || message.type === 'ready' ? 'disconnected' : 'error',
+                message: (error as Error).message,
+            });
+        }
+    }
+
     function attach(webview: vscode.Webview, sidebar: boolean) {
-        views.add(webview);
+        const post = (value: unknown) => webview.postMessage(value);
+        views.add(post);
         webview.options = { enableScripts: true, localResourceRoots: [media] };
-        const listener = webview.onDidReceiveMessage(raw => {
-            const message = parse(raw);
-            if (message) {
-                void handle(message, webview).catch(error => webview.postMessage({
-                    type: message.type === 'connect' || message.type === 'ready' ? 'disconnected' : 'error',
-                    message: (error as Error).message,
-                }));
-            }
-        });
+        const listener = webview.onDidReceiveMessage(raw => void dispatch(raw, post));
         webview.html = html(webview, media, sidebar);
-        return () => { listener.dispose(); views.delete(webview); };
+        return () => { listener.dispose(); views.delete(post); };
     }
 
     context.subscriptions.push(
-        { dispose: () => backend.dispose() },
+        { dispose: () => backend?.dispose() },
         vscode.window.registerWebviewViewProvider(sidebarId, {
             resolveWebviewView(view) {
                 const dispose = attach(view.webview, true);
@@ -216,6 +276,20 @@ export function activate(context: vscode.ExtensionContext) {
             panel.onDidDispose(() => { dispose(); panel = undefined; });
         }),
         vscode.commands.registerCommand(connectCommand, connect),
+        vscode.commands.registerCommand(locateCommand, () => chooseProject()),
     );
-    return { connect, health: () => backend.health() };
+    const api = { connect, health: async () => (await localBackend()).health() };
+    if (context.extensionMode !== vscode.ExtensionMode.Test) return api;
+    return {
+        ...api,
+        testing: {
+            observe(post: Post) {
+                views.add(post);
+                return () => views.delete(post);
+            },
+            dispatch,
+            dataDir: async () => (await localBackend()).dataDir,
+            shutdown: () => backend?.dispose(),
+        },
+    };
 }

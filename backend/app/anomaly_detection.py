@@ -1,7 +1,9 @@
 from collections import defaultdict
+from typing import TYPE_CHECKING
 
-import numpy as np
-from sklearn.ensemble import IsolationForest
+if TYPE_CHECKING:
+    import numpy as np
+    from sklearn.ensemble import IsolationForest
 
 from .models import Anomaly, Metric, Snapshot
 
@@ -17,6 +19,9 @@ class Detector:
         self.windows = 0
 
     def train(self, normal: list[Snapshot]):
+        import numpy as np
+        from sklearn.ensemble import IsolationForest
+
         observations = defaultdict(list)
         for batch in normal:
             for metric in batch.metrics:
@@ -64,18 +69,20 @@ class Detector:
             latency_limit = max(median_ms * 2.5, median_ms + 140)
             error_limit = max(median_errors + 0.10, 0.15)
             ids = metric.evidence_ids
-            if metric.p95_ms >= latency_limit:
+            durations = {evidence_id: records[evidence_id].duration_ms for evidence_id in ids}
+            min_latency_support = min(2, metric.count)
+            slow = [evidence_id for evidence_id, duration in durations.items() if duration >= latency_limit]
+            if metric.p95_ms >= latency_limit and len(slow) >= min_latency_support:
                 add(metric.service, "p95 latency", metric.p95_ms, latency_limit, "warning", "threshold", ids)
-                slow = [i for i in ids if records[i].duration_ms >= latency_limit]
-                if slow:
-                    add(metric.service, "slow request spans", len(slow), 0, "warning", "trace_rule", slow)
+                add(metric.service, "slow request spans", len(slow), 0, "warning", "trace_rule", slow)
             if metric.error_rate >= error_limit:
                 level = "critical" if metric.error_rate >= 0.5 else "warning"
                 add(metric.service, "error rate", metric.error_rate, error_limit, level, "threshold", ids)
 
             model = self.models.get(metric.service)
             # Short local windows vary with scheduling. Require a material change as well as an ML outlier.
-            shifted = metric.p95_ms >= median_ms + 110 or metric.error_rate >= error_limit
+            sustained_shift = sum(duration >= median_ms + 110 for duration in durations.values()) >= min_latency_support
+            shifted = sustained_shift or metric.error_rate >= error_limit
             if model and shifted and model.predict([features(metric)])[0] < 0:
                 score = model.decision_function([features(metric)])[0]
                 add(metric.service, "feature vector outlier", score, 0, "warning", "isolation_forest", ids)
