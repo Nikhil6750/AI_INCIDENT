@@ -29,6 +29,9 @@ p { margin: 5px 0; }
 main { display: grid; gap: 12px; }
 .panel, .stats { border: 1px solid var(--border); border-radius: 6px; }
 .panel { padding: 10px 13px; min-width: 0; }
+.panel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.panel-head h2 { margin-bottom: 0; }
+#provider-status { color: var(--quiet); }
 .dashboard .topology { background: var(--surface); }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); padding: 8px 12px; gap: 8px; }
 .stats div { display: grid; gap: 2px; }

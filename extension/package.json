@@ -2,7 +2,7 @@
   "name": "ai-incident-commander",
   "displayName": "AI Incident Commander",
   "description": "Investigate evidence from a local distributed incident testbed",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "publisher": "nikhil6750",
   "repository": {
     "type": "git",
@@ -22,7 +22,10 @@
     "onView:incidentCommander.sidebar",
     "onCommand:incidentCommander.open",
     "onCommand:incidentCommander.connect",
-    "onCommand:incidentCommander.locate"
+    "onCommand:incidentCommander.locate",
+    "onCommand:incidentCommander.configureGeminiKey",
+    "onCommand:incidentCommander.clearGeminiKey",
+    "onCommand:incidentCommander.testProvider"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -61,6 +64,18 @@
       {
         "command": "incidentCommander.locate",
         "title": "AI Incident Commander: Locate Backend Project"
+      },
+      {
+        "command": "incidentCommander.configureGeminiKey",
+        "title": "AI Incident Commander: Configure Gemini API Key"
+      },
+      {
+        "command": "incidentCommander.clearGeminiKey",
+        "title": "AI Incident Commander: Clear Gemini API Key"
+      },
+      {
+        "command": "incidentCommander.testProvider",
+        "title": "AI Incident Commander: Test AI Provider Connection"
       }
     ],
     "configuration": {
@@ -87,6 +102,29 @@
           "maximum": 65531,
           "scope": "machine",
           "description": "Starting port for the five testbed services."
+        },
+        "incidentCommander.reasoningMode": {
+          "type": "string",
+          "enum": [
+            "offline",
+            "gemini",
+            "openai"
+          ],
+          "default": "offline",
+          "scope": "machine",
+          "description": "Reasoning provider used for report organization and incident chat."
+        },
+        "incidentCommander.geminiModel": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Google Gemini model identifier (for example gemini-3.5-flash-lite)."
+        },
+        "incidentCommander.openaiModel": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Optional OpenAI model identifier when OpenAI reasoning is enabled."
         }
       }
     }

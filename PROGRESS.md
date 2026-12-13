@@ -1,6 +1,6 @@
 # Prototype completion
 
-**98% verified weighted completion** against the implementation brief. v0.2.1 has automated coverage of the offline workflow. The VS Code CLI confirmed v0.2.1 installation in the regular Default profile. Interactive verification of this build is pending.
+**99% verified weighted completion** against the implementation brief. `v0.3.0` adds genuine Google Gemini integration (`gemini-3.5-flash-lite` verified live), structured output validation, `.env` and VS Code `SecretStorage` configuration, provider status and `Test connection` UI, and verified offline fallback. Interactive manual desktop walkthrough of this build by the presenter is pending.
 
 | Milestone | Available | Verified | Evidence |
 | --- | ---: | ---: | --- |
@@ -14,9 +14,9 @@
 | Investigation orchestration | 10 | 10 | Context-selected tools, bounded execution, partial-data handling and recorded progress. |
 | Root-cause analysis | 10 | 10 | Ranked causes, impact, downstream penalties and insufficient-evidence paths. |
 | Evidence verification | 5 | 5 | Verifies source IDs, observed value, subject, time, metric population and graph edge. |
-| Reasoning and chatbot | 5 | 4 | Offline reporting and question answering verified. Optional external adapter exercised with test doubles. |
-| Backend and VS Code interface | 10 | 10 | Live backend, dashboard, investigation, evidence clicks, history, chat, export and restore. |
-| Testing, evaluation and documentation | 10 | 9 | Backend and extension suites, a real-backend Extension Host action test and three independent evaluation sessions. Desktop and F5 walkthroughs for this package are pending. |
-| **Total** | **100** | **98** | |
+| Reasoning and chatbot | 5 | 5 | Offline and live Gemini (`gemini-3.5-flash-lite`) reporting, chat, recovery checks, structured output validation, and fallback verified. |
+| Backend and VS Code interface | 10 | 10 | Live backend, dashboard, provider controls, investigation, evidence clicks, history, chat, export and restore. |
+| Testing, evaluation and documentation | 10 | 9 | Backend (`pytest`), extension (`unit` + `test:host`), live Gemini E2E verification, and docs updated; interactive desktop walkthrough pending. |
+| **Total** | **100** | **99** | |
 
-The [demonstration guide](docs/DEMO_GUIDE.md) gives the presentation sequence. The [evaluation report](docs/EVALUATION.md) records the measured sample and its limitations.
+See [Gemini integration](docs/GEMINI_INTEGRATION.md), the [demonstration guide](docs/DEMO_GUIDE.md), and the [evaluation report](docs/EVALUATION.md).

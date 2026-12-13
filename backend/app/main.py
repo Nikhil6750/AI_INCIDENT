@@ -6,10 +6,12 @@ import sys
 from pathlib import Path
 from threading import Thread
 
+from .env import load_local_env
 from .parent_pipe import wait_for_parent_signal
 
 
 def main():
+    load_local_env()
     parser = argparse.ArgumentParser(description="Run the local AI Incident Commander backend")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--testbed-base-port", type=int, default=8810)

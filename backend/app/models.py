@@ -190,8 +190,35 @@ class ToolStep(Model):
     evidence_ids: list[str] = Field(default_factory=list)
 
 
+ProviderName = Literal["offline", "gemini", "openai"]
+ProviderConnectionState = Literal["offline", "not_configured", "configured", "connected", "unavailable"]
+
+
+class ProviderStatus(Model):
+    provider: ProviderName = "offline"
+    state: ProviderConnectionState = "offline"
+    model: str | None = None
+    key_configured: bool = False
+    detail: str = "Offline reasoning active."
+    last_checked_at: AwareDatetime | None = None
+    last_latency_ms: float | None = None
+    last_usage: dict[str, int] | None = None
+    available_models: list[str] = Field(default_factory=list)
+
+
+class ProviderTestResult(Model):
+    ok: bool
+    provider_status: ProviderStatus
+    available_models: list[str] = Field(default_factory=list)
+    latency_ms: float | None = None
+    usage: dict[str, int] | None = None
+
+
 class Report(Model):
-    mode: Literal["offline", "openai"]
+    mode: ProviderName
+    model: str | None = None
+    fallback_from: Literal["gemini", "openai"] | None = None
+    fallback_reason: str | None = None
     summary: str
     explanation: str
     evidence: list[str]
@@ -251,7 +278,10 @@ class Question(Model):
 
 
 class Answer(Model):
-    mode: Literal["offline", "openai"]
+    mode: ProviderName
+    model: str | None = None
+    fallback_from: Literal["gemini", "openai"] | None = None
+    fallback_reason: str | None = None
     answer: str
     evidence_ids: list[str]
     topic: str = "incident"
@@ -273,5 +303,6 @@ class TestbedStatus(Model):
 
 class BackendHealth(Model):
     service: Literal["AI Incident Commander"] = "AI Incident Commander"
-    reasoning: Literal["offline", "openai enabled"]
+    reasoning: str
     state_key: str
+    provider_status: ProviderStatus = Field(default_factory=ProviderStatus)

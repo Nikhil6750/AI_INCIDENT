@@ -87,4 +87,4 @@ The host test uses a local VS Code installation when found, or the test runner d
 
 ## Scope and runtime files
 
-This is a single-operator testbed with small, on-demand traffic batches. The default reasoning mode is **offline**. An optional OpenAI adapter can select and order supported statements with explicit operator opt-in. See the [implementation notes](docs/IMPLEMENTATION.md) and [limitations](docs/LIMITATIONS.md). Credentials, databases, project runtime logs and report exports stay under ignored local paths.
+This is a single-operator testbed with small, on-demand traffic batches. The default reasoning mode is **offline**. Explicit operator opt-in supports **Google Gemini** (`AIC_REASONING=gemini`, `AIC_GEMINI_MODEL`, `GEMINI_API_KEY`, verified with `gemini-3.5-flash-lite`) or OpenAI (`AIC_REASONING=openai`). See [Gemini integration](docs/GEMINI_INTEGRATION.md), [implementation notes](docs/IMPLEMENTATION.md), and [limitations](docs/LIMITATIONS.md). Credentials, `.env`, databases, project runtime logs and report exports stay under ignored local paths.

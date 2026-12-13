@@ -12,8 +12,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .dependency_analysis import build, serialize
 from .llm import ask, leading, markdown
 from .models import (
-    Answer, BackendHealth, Candidate, Evidence, Graph, Health, Incident, Job, Question,
-    ReviewRequest, Scenario, ScenarioRequest, Snapshot, Step, TestbedStatus,
+    Answer, BackendHealth, Candidate, Evidence, Graph, Health, Incident, Job,
+    ProviderStatus, ProviderTestResult, Question, ReviewRequest, Scenario,
+    ScenarioRequest, Snapshot, Step, TestbedStatus,
 )
 from .pipeline import BusyError, Pipeline
 
@@ -64,7 +65,26 @@ def create_app(directory: Path, base_port: int, credential: str) -> FastAPI:
 
     @app.get("/health")
     def health(engine: Pipeline = Engine) -> BackendHealth:
-        return BackendHealth(reasoning="openai enabled" if engine.provider else "offline", state_key=state_key)
+        status = engine.provider_status
+        if status.provider == "offline":
+            label = "offline"
+        elif status.state == "connected":
+            label = f"{status.provider} enabled"
+        elif status.state == "configured":
+            label = f"{status.provider} configured"
+        elif status.state == "not_configured":
+            label = f"{status.provider} not configured"
+        else:
+            label = f"{status.provider} unavailable"
+        return BackendHealth(reasoning=label, state_key=state_key, provider_status=status)
+
+    @app.get("/provider")
+    def provider_info(engine: Pipeline = Engine) -> ProviderStatus:
+        return engine.provider_status
+
+    @app.post("/provider/test", dependencies=[Local])
+    def provider_test(engine: Pipeline = Engine) -> ProviderTestResult:
+        return engine.test_provider()
 
     @app.get("/testbed")
     def status(engine: Pipeline = Engine) -> TestbedStatus:
@@ -169,7 +189,7 @@ def create_app(directory: Path, base_port: int, credential: str) -> FastAPI:
     @app.post("/incidents/{incident_id}/ask", dependencies=[Local])
     def question(incident_id: str, body: Question, engine: Pipeline = Engine) -> Answer:
         return ask(incident_or_404(engine, incident_id), body.question, engine.provider,
-                   live=engine.live_snapshot())
+                   live=engine.live_snapshot(), status=engine.provider_status)
 
     @app.get("/incidents/{incident_id}/report", response_class=PlainTextResponse)
     def export(incident_id: str, engine: Pipeline = Engine):

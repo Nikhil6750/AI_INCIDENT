@@ -3,11 +3,12 @@
 Allow three to five minutes. Install the VSIX and prepare the checkout before presenting.
 
 1. Open regular VS Code and click the installed **AI Incident Commander** Activity Bar icon. Open the investigation dashboard.
-2. Click **Start testbed**. Wait for the baseline batches and the first normal measurement. Show the five healthy services, real request p95 values and the directed graph.
-3. Select **Payment database connectivity failure** and click **Run scenario**. Follow the eight investigation stage indicators.
-4. Read the leading hypothesis. Select the red Database node and the Payment → Database arrow. Expand the Database candidate for verified error logs, availability probes and request metrics. Point out the affected Payment, Order and Gateway services.
-5. Expand the distributed traces and evidence timeline. Show matching trace IDs and parent span IDs. Ask **Why did Payment Service fail?** and open a citation.
-6. Click **Export Markdown**. Return to the dashboard tab, click **Restore normal traffic**, and show healthy services. Select the historical incident and ask **Has the system recovered?** Click **Stop**.
+2. Check the **AI reasoning provider** panel: verify the current mode (`Google Gemini` with `gemini-3.5-flash-lite` from `.env`, or `Offline`) and optionally click **Test connection** to confirm live Gemini connectivity.
+3. Click **Start testbed**. Wait for the baseline batches and the first normal measurement. Show the five healthy services, real request p95 values and the directed graph.
+4. Select **Payment database connectivity failure** and click **Run scenario**. Follow the eight investigation stage indicators.
+5. Read the leading hypothesis and confirm the reasoning pill (`Gemini reasoning · gemini-3.5-flash-lite` or `Offline reasoning`). Select the red Database node and the Payment → Database arrow. Expand the Database candidate for verified error logs, availability probes and request metrics. Point out the affected Payment, Order and Gateway services.
+6. Expand the distributed traces and evidence timeline. Show matching trace IDs and parent span IDs. Ask **Why did Payment Service fail?** and open a citation.
+7. Click **Export Markdown**. Return to the dashboard tab, click **Restore normal traffic**, and show healthy services. Select the historical incident and ask **Has the system recovered?** Click **Stop**.
 
 ## Suggested narration
 

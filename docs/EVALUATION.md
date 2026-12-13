@@ -36,6 +36,21 @@ The evaluator writes `results.json` and `results.md` to the output directory. Th
 | Cascading timeout | Payment | 3 of 3 |
 | Checkout configuration regression | Order | 3 of 3 |
 
+## Gemini live integration verified on December 13, 2026
+
+After adding `GeminiProvider` (`v0.3.0`), live API verification was executed against `gemini-3.5-flash-lite` (selected after `GET /v1beta/models` discovered 51 `generateContent` models and `gemini-3.8-flash` timed out >20s):
+
+| Check | Outcome | Measured latency | Tokens (total) |
+| --- | --- | ---: | ---: |
+| `POST /provider/test` | Connected (`ok=true`) | 653.3 ms | 113 |
+| `payment-database` report (`mode=gemini`) | Top candidate `database`, score 24, all claims verified | 832.8 ms | 195 |
+| Chat: `"What caused this incident?"` | `mode=gemini`, 9 verified citations | 930.9 ms | 253 |
+| Chat: `"Why did Payment Service fail?"` | `mode=gemini`, 9 verified citations | 902.0 ms | 275 |
+| Chat: `"How did the failure propagate?"` | `mode=gemini`, 3 verified citations | 902.3 ms | 282 |
+| Chat: `"What should I investigate next?"` | `mode=gemini`, 9 verified citations | 770.5 ms | 254 |
+| Recovery: `"Has the system recovered?"` | `mode=gemini`, verified healthy batch | 739.2 ms | 142 |
+| Simulated `ReadTimeout` fallback | `mode=offline`, `fallback_from=gemini` | — | — |
+
 ## Measures
 
 - Precision, recall and F1 use scenario-window incident detection. Normal windows are negative controls.

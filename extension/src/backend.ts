@@ -6,9 +6,29 @@ import { request as httpRequest } from 'node:http';
 import * as path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-type BackendOptions = { root: string; port: number; basePort: number; dataDir?: string };
+export type ProviderConfig = {
+    reasoningMode?: 'offline' | 'gemini' | 'openai';
+    geminiModel?: string;
+    geminiApiKey?: string;
+    geminiKeyCleared?: boolean;
+    openaiModel?: string;
+};
+
+export type ProviderStatus = {
+    provider: 'offline' | 'gemini' | 'openai';
+    state: 'offline' | 'not_configured' | 'configured' | 'connected' | 'unavailable';
+    model?: string | null;
+    key_configured: boolean;
+    detail: string;
+    last_checked_at?: string | null;
+    last_latency_ms?: number | null;
+    last_usage?: Record<string, number> | null;
+    available_models?: string[];
+};
+
+type BackendOptions = { root: string; port: number; basePort: number; dataDir?: string; provider?: ProviderConfig };
 type RequestOptions = { method?: string; body?: unknown; timeout?: number; optional?: boolean };
-type Health = { service: string; reasoning: string; state_key: string };
+type Health = { service: string; reasoning: string; state_key: string; provider_status?: ProviderStatus };
 
 export class BackendUnavailable extends Error {}
 
@@ -21,6 +41,31 @@ export class Backend {
 
     get dataDir(): string {
         return this.options.dataDir ?? path.join(this.options.root, '.local');
+    }
+
+    get ownsProcess(): boolean {
+        return Boolean(this.child);
+    }
+
+    updateProvider(provider: ProviderConfig) {
+        this.options.provider = { ...provider };
+    }
+
+    private childEnv(): NodeJS.ProcessEnv {
+        const env: NodeJS.ProcessEnv = { ...process.env };
+        const provider = this.options.provider;
+        if (!provider) return env;
+        if (provider.reasoningMode) env.AIC_REASONING = provider.reasoningMode;
+        if (provider.geminiModel) env.AIC_GEMINI_MODEL = provider.geminiModel;
+        if (provider.geminiApiKey !== undefined) {
+            env.GEMINI_API_KEY = provider.geminiApiKey;
+        } else if (provider.geminiKeyCleared) {
+            env.GEMINI_API_KEY = '';
+        }
+        if (provider.openaiModel) {
+            env.AIC_OPENAI_MODEL = provider.openaiModel;
+        }
+        return env;
     }
 
     async request<T>(route: string, options: RequestOptions = {}): Promise<T> {
@@ -96,6 +141,39 @@ export class Backend {
         return this.starting;
     }
 
+    async restart(): Promise<Health> {
+        if (this.starting) await this.starting.catch(() => undefined);
+        if (!this.child) {
+            try {
+                await this.health(1000);
+                throw new Error('Backend is running outside this VS Code window. Stop that backend and click Reconnect to reload AI provider settings.');
+            } catch (error) {
+                if (!(error instanceof BackendUnavailable)) throw error;
+            }
+            return this.ensure();
+        }
+        const old = this.child;
+        await new Promise<void>(resolve => {
+            let settled = false;
+            const finish = () => {
+                if (settled) return;
+                settled = true;
+                resolve();
+            };
+            const timer = setTimeout(() => {
+                old.kill();
+                setTimeout(finish, 400);
+            }, 4000);
+            old.once('close', () => {
+                clearTimeout(timer);
+                finish();
+            });
+            old.stdin?.end();
+        });
+        if (this.child === old) this.child = undefined;
+        return this.ensure();
+    }
+
     private async connectOrStart(): Promise<Health> {
         try {
             return await this.health();
@@ -120,7 +198,7 @@ export class Backend {
         if (!this.child) {
             const child = spawn(python, ['-m', 'backend.app.main', '--watch-stdin',
                 '--port', String(port), '--testbed-base-port', String(basePort), '--data-dir', this.dataDir],
-            { cwd: root, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+            { cwd: root, env: this.childEnv(), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
             this.child = child;
             const clear = () => { if (this.child === child) this.child = undefined; };
             child.once('error', error => { startupError = error.message; clear(); });
